@@ -1,6 +1,8 @@
 """Private, verified ZIP archival of old successful attempts only."""
 from collections import defaultdict
-import fcntl,hashlib,json,os
+try:import fcntl
+except ImportError:import portable_fcntl as fcntl
+import hashlib,json,os
 from pathlib import Path
 import shutil,tempfile,time,uuid,zipfile
 from research import canonical

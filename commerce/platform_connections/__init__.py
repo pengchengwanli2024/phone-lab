@@ -6,7 +6,8 @@ The existing Ozon adapter and its configuration are not modified.
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-import fcntl
+try:import fcntl
+except ImportError:import portable_fcntl as fcntl
 import json
 import os
 import re

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Commerce workspace",
+    "description": "Adds a Commerce workspace icon to the sidebar panel list, which opens the local phone-lab workbench in a DSH panel, and connects the same service as mcp__commerce__* tools. Both read the loopback service at 127.0.0.1:38731, which this plugin starts on demand and keeps running in the project's .commerce-state directory. Shops, platforms and devices you have not connected stay explicitly unverified, and a queued task is not an executed one. Turning the plugin off removes the panel and its tools but leaves the service running until you stop it.",
+    "detail": "docs/DETAIL.md"
+  }
+}

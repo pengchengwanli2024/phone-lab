@@ -3,7 +3,8 @@
 OAuth stays in the host. A brief is data for review and continuation in that
 host; it never constitutes a remote submission or a background worker claim.
 """
-import fcntl
+try:import fcntl
+except ImportError:import portable_fcntl as fcntl
 import hashlib
 import json
 import math

@@ -33,6 +33,8 @@ python3 commerce/mcp_server.py harness
 
 `python3 commerce/prepare.py` 生成本机专用连接定义，不修改客户端设置；生成文件包含本机路径，属于私有配置。Harness 本地安装与恢复方法见 [安装说明](SOURCE-INTEGRATION.md)。宿主自己的聊天与导航仍由宿主管理；MCP 返回结构化数据不代表宿主原生富组件已验收。
 
+作为 DeepSeek Harness 插件安装时，先在 `commerce/` 内运行 `python3 -c "import sys;from harness_local_bundle import prepare;print(prepare('.','../.commerce-state/harness-local',sys.executable))"` 生成含本机 Python 路径的私有 bundle，再用 DSH 的 Plugin Manager 安装该目录。`commerce/install_harness.py` 直接改写 profile，属于旧路径，不再推荐。
+
 ## 工作路径
 
 - 从已有商品继续，保持工作项、来源、币种和原任务身份。

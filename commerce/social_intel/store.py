@@ -1,6 +1,7 @@
 """Private immutable batches, revision-bound heads and bounded evidence transport."""
 import base64
-import fcntl
+try:import fcntl
+except ImportError:import portable_fcntl as fcntl
 import hashlib
 import json
 import os

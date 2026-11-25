@@ -8,7 +8,8 @@ import hashlib
 import hmac
 import json
 import secrets
-import fcntl
+try:import fcntl
+except ImportError:import portable_fcntl as fcntl
 import signal
 from runtime import ROOT,STATE,PORT,token
 from response_links import with_workspace_link

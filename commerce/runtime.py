@@ -1,7 +1,8 @@
 """Start one detached loopback service; do not couple it to a UI/client lifetime."""
 from pathlib import Path
 import contextlib
-import fcntl
+try:import fcntl
+except ImportError:import portable_fcntl as fcntl
 import json
 import os
 import secrets
@@ -73,7 +74,8 @@ def ensure():
         except Exception:pass
         if not supervised():
             with (STATE/'service.log').open('ab')as log:
-                subprocess.Popen([sys.executable,str(ROOT/'server.py')],stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True,env=os.environ.copy(),cwd=ROOT)
+                child=os.environ.copy();child['PYTHONUTF8']='1';child['PYTHONIOENCODING']='utf-8'
+                subprocess.Popen([sys.executable,'-X','utf8',str(ROOT/'server.py')],stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True,env=child,cwd=ROOT)
         for _ in range(80):
             try:
                 if health()['status']=='ready':return

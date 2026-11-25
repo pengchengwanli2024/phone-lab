@@ -1,6 +1,7 @@
 """Private UI checkpoints and guarded offline rollback; never changes business state."""
 import argparse
-import fcntl
+try:import fcntl
+except ImportError:import portable_fcntl as fcntl
 import hashlib
 import json
 import os

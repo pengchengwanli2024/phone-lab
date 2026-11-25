@@ -11,7 +11,7 @@ export const name='commerce-workspace';
 export const inject=['connection'];
 
 export async function apply(ctx){
-  await promisify(execFile)(process.env.COMMERCE_PYTHON||'/usr/bin/python3',[path.join(root,'runtime.py')],{timeout:15000});
+  await promisify(execFile)(process.env.COMMERCE_PYTHON||'/usr/bin/python3',['-X','utf8',path.join(root,'runtime.py')],{timeout:60000});
   // The workspace remains usable on hosts without the native Agent services.
   // No model runs until a human request freezes an explicit execution plan.
   ctx.inject(['agentDefaultModel','agents','sessionController','tools','sessionPersistence'],native=>{
@@ -27,7 +27,7 @@ export async function apply(ctx){
     return new Response(html.replace('/* INLINE_STYLE */',()=>css).replace('/* INLINE_APP */',()=>js),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}});
   }});
   ctx.connection.fetch.register({path:'/api/commerce/workspace',methods:['GET'],requestBody:'buffered',fetch:async()=>{
-    const {stdout}=await promisify(execFile)(process.env.COMMERCE_PYTHON||'/usr/bin/python3',['-c','from react_page import page; print(page(),end="")'],{cwd:root,maxBuffer:8*1024*1024,timeout:15000});
+    const {stdout}=await promisify(execFile)(process.env.COMMERCE_PYTHON||'/usr/bin/python3',['-X','utf8','-c','from react_page import page; print(page(),end="")'],{cwd:root,maxBuffer:8*1024*1024,timeout:15000});
     return new Response(stdout,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}});
   }});
   ctx.connection.fetch.register({path:'/api/commerce/invoke',methods:['POST'],requestBody:'buffered',fetch:async request=>{

@@ -4,7 +4,8 @@ Integrity checks detect damaged local artifacts; they do not authenticate a
 publisher or independently establish the truth of its statements.
 """
 from datetime import datetime, timezone
-import fcntl
+try:import fcntl
+except ImportError:import portable_fcntl as fcntl
 import hashlib
 import json
 import os

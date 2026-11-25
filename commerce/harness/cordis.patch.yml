@@ -1,4 +1,5 @@
-# Example only. Replace both placeholders, or use install_harness.py.
+# Machine-local paths: install this directory with DSH's Plugin Manager, or
+# generate a resolved copy with commerce/install_harness.py first.
 - insert:
     - id: commerce-workspace
       name: '@local/dsh-commerce'
@@ -8,6 +9,6 @@
         serverName: commerce
         transport: stdio
         command: "<PYTHON_EXECUTABLE>"
-        args: ["<COMMERCE_MCP_SERVER_PATH>", "harness"]
+        args: ["-X", "utf8", "<COMMERCE_MCP_SERVER_PATH>", "harness"]
         toolCallTimeoutMs: 20000
         failOnStartupError: false

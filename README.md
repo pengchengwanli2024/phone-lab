@@ -16,7 +16,7 @@
 
 ## 运行共享后台
 
-使用 Python 3.11 或更新版本。服务本身只使用 Python 标准库；Harness 面板需要另行安装 Node.js 和兼容的 DeepSeek Harness。进程锁使用 Unix 接口，Windows 尚未验证。
+使用 Python 3.11 或更新版本。服务本身只使用 Python 标准库；Harness 面板需要另行安装 Node.js 和兼容的 DeepSeek Harness。进程锁由 `commerce/portable_fcntl.py` 在 POSIX 与 Windows 上分别使用 `fcntl` 与 `msvcrt`；Windows 上已验证共享服务、MCP stdio 与 Harness 面板启动，其余脚本（`monitor/control.py`、`crawlers/endurance.py`）仍按 Unix 编写，尚未移植。
 
 ```sh
 git clone https://github.com/pengchengwanli2024/phone-lab.git

@@ -15,7 +15,7 @@ patch='''- insert:
         serverName: commerce
         transport: stdio
         command: PYTHON
-        args: [ENTRY, "harness"]
+        args: ["-X", "utf8", ENTRY, "harness"]
         toolCallTimeoutMs: 20000
         failOnStartupError: false
 '''.replace('PYTHON',json.dumps(python)).replace('ENTRY',json.dumps(entry))

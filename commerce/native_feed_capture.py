@@ -1,7 +1,8 @@
 """Single-client native event receipts, distinct from verified multiroute feeds."""
 from pathlib import Path
 import hashlib
-import fcntl
+try:import fcntl
+except ImportError:import portable_fcntl as fcntl
 import os
 from crawler_feed_bridge import ROOT,atomic,read,digest,stamp,canonical
 
