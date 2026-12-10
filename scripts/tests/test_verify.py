@@ -306,6 +306,13 @@ class VerifierTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(len((root / 'denials').read_text().splitlines()), 2)
 
+    def test_isolated_environment_supports_short_external_tmpdir_for_linux_sockets(self):
+        v = verifier()
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory(prefix='plv-') as short_tmp:
+            root = Path(folder)
+            env = v.isolated_environment(root, root, sys.executable, 'node', '', '', temp=Path(short_tmp))
+            self.assertEqual(env['TMPDIR'], str(Path(short_tmp)) + os.sep)
+
 
 if __name__ == '__main__':
     unittest.main()

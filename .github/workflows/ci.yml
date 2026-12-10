@@ -49,6 +49,14 @@ jobs:
           npm ci --prefix commerce/workbench
           npm ci --prefix commerce/workbench/map
 
+      - name: Install local media tools (ffmpeg, ffprobe, rsvg-convert)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg librsvg2-bin
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+          rsvg-convert --version
+
       - name: Install isolated Playwright and Chromium for verification
         run: |
           mkdir -p /tmp/pw-runner /tmp/pw-browsers

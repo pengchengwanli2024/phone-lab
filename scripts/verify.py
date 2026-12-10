@@ -266,9 +266,10 @@ def chrome_path(explicit):
     return next((str(p) for p in candidates if p.is_file()), '')
 
 
-def isolated_environment(work, snapshot, python, node, playwright, chrome):
-    home = work / 'home'; home.mkdir()
-    temp = work / 'tmp'; temp.mkdir()
+def isolated_environment(work, snapshot, python, node, playwright, chrome, temp=None):
+    home = work / 'home'; home.mkdir(exist_ok=True)
+    if temp is None:
+        temp = work / 'tmp'; temp.mkdir(exist_ok=True)
     bin_dir = work / 'bin'; bin_dir.mkdir()
     for name in ('python', 'python3'):
         wrapper = bin_dir / name
@@ -364,6 +365,8 @@ def main(argv=None):
     write_json(run_dir / 'receipt.json', receipt)
     write_json(OUTPUT / 'latest.json', receipt)
     work = Path(tempfile.mkdtemp(prefix='scratch-', dir=run_dir))
+    # Keep TMPDIR short so Chromium SingletonSocket stays under Linux's 108-byte sun_path limit.
+    temp_root = Path(tempfile.mkdtemp(prefix='plv-'))
     snapshot = work / 'source'
     try:
         receipt['source_hashes'] = copy_sources(ROOT, snapshot)
@@ -373,7 +376,7 @@ def main(argv=None):
         npm = shutil.which('npm') or 'npm'
         playwright = playwright_path(os.environ.get('PLAYWRIGHT_MODULE'))
         chrome = chrome_path(os.environ.get('CHROME_PATH'))
-        env = isolated_environment(work, snapshot, python, node, playwright, chrome)
+        env = isolated_environment(work, snapshot, python, node, playwright, chrome, temp=temp_root)
         for folder in ('commerce/workbench', 'commerce/workbench/map'):
             dependency = ROOT / folder / 'node_modules'
             if dependency.is_dir():
@@ -479,9 +482,10 @@ def main(argv=None):
         receipt.update(verification_status='blocked', error=type(error).__name__ + ': ' + str(error), exit_code=1)
         (run_dir / 'orchestrator.log').write_text(type(error).__name__ + ': ' + str(error) + '\n')
     finally:
-        # A unique mkdtemp path created by this invocation; never scan/delete peers.
+        # Unique mkdtemp paths created by this invocation; never scan/delete peers.
         try:
             shutil.rmtree(work)
+            shutil.rmtree(temp_root)
             receipt['scratch_cleaned'] = True
         except OSError:
             receipt.update(scratch_cleaned=False, verification_status='failed', exit_code=1)
