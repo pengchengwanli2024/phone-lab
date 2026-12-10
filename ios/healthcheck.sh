@@ -399,7 +399,7 @@ fi
 
 # ── 10. WDA answering on the host control port ──────────────────────────────
 WDA_STATUS="$TMPDIR_HC/wda-status.json"
-if curl -fsS -m 4 "http://127.0.0.1:${WDA_CONTROL_PORT}/status" -o "$WDA_STATUS" 2>"$TMPDIR_HC/curl.err"; then
+if curl --noproxy '*' -fsS -m 4 "http://127.0.0.1:${WDA_CONTROL_PORT}/status" -o "$WDA_STATUS" 2>"$TMPDIR_HC/curl.err"; then
   if grep -q '"state"' "$WDA_STATUS" 2>/dev/null; then
     pass "WebDriverAgent answers on 127.0.0.1:${WDA_CONTROL_PORT}/status"
     note "$(cut -c1-200 "$WDA_STATUS")"
