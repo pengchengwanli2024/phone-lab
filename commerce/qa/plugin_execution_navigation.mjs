@@ -30,7 +30,7 @@ const creativeSource=await readFile(new URL('../creative_ui.js',import.meta.url)
 const open=creativeSource.match(/async function open\(id[^\n]+/)[0];
 const openProject=creativeSource.match(/async function openProject\(id[^\n]+/)[0];
 const pending=new Map(),requests=[],state={revision:0},api=(_,args)=>new Promise(resolve=>pending.set(args.project_id,resolve));
-const create=new Function('state','api','requests',`const syncScope=()=>{},paint=()=>{},getBinding=()=>null,formFrom=()=>{},errorText=e=>e.message;
+const create=new Function('state','api','requests',`const syncScope=()=>{},scopeChanged=()=>false,hasUnsavedChanges=()=>false,paint=()=>{},getBinding=()=>null,formFrom=()=>{},errorText=e=>e.message;
 const flow={openRequest:async(id,plan,isCurrent)=>{if(isCurrent())requests.push([id,plan])},refresh:async()=>{}};
 ${open}
 ${openProject}

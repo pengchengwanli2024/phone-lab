@@ -26,11 +26,16 @@ IPROXY = ROOT / 'bin' / 'iproxy'
 XCTESTRUN = ROOT / 'ios' / '.build' / 'Build' / 'Products' / 'WebDriverAgentRunner_iphoneos27.2-arm64.xctestrun'
 
 
+_DEFAULT_URLOPEN = urllib.request.urlopen
+_LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _request(method, path, body=None, timeout=15):
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(BASE + path, data=data, method=method,
                                      headers={'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    opener = _LOOPBACK_OPENER.open if urllib.request.urlopen is _DEFAULT_URLOPEN else urllib.request.urlopen
+    with opener(request, timeout=timeout) as response:
         return json.load(response)
 
 

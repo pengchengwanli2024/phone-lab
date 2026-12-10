@@ -17,7 +17,7 @@ function fixture() {
   };
   const intel = window.CommerceIntel({ api, repaint() {}, isActive: () => true });
   const clickNext = () => {
-    const target = { dataset: { intelAction: 'next' } };
+    const target = { dataset: { intelAction: 'next' }, closest: () => null };
     for (const fn of documentEvents.get('click')) fn({ target: { closest: selector => selector.includes('data-intel-action') ? target : null } });
   };
   const finish = (index, cursor, offset = 0) => requests[index].resolve({ items: [], sources: [], total: 50, offset, next_cursor: cursor });

@@ -40,7 +40,7 @@ function fixture(overrides={},options={}){
   const repaint=()=>{html=intel.view()+intel.aside()};
   intel=window.CommerceIntel({api,esc,toast:x=>toasts.push(x),repaint,isActive:()=>true,
     modal(){},closeModal(){},onExposure:ref=>opened.push(ref)});
-  const click=async(action,dataset={})=>{const target={id:dataset.elementId,dataset:{intelAction:action,...dataset},disabled:false,focus(){}};
+  const click=async(action,dataset={})=>{const target={id:dataset.elementId,dataset:{intelAction:action,...dataset},disabled:false,focus(){},closest:()=>null};
     for(const fn of events.get('click')||[])fn({target:{closest:s=>s.includes('data-intel-action')||s.includes('data-intel-dashboard')&&dataset.intelDashboard?target:null}});
     await tick();await tick();};
   return {intel,calls,toasts,rows,result,nodes,document,opened,click,liveBlocked:()=>liveOptions.isBlocked(),dispatch(type,event){for(const fn of events.get(type)||[])fn(event)},blur(){for(const fn of windowEvents.get('blur')||[])fn()},pressKey(key){for(const fn of events.get('keydown')||[])fn({key,preventDefault(){},target:{id:'',matches:()=>false}})},get html(){return html},

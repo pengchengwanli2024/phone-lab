@@ -93,7 +93,14 @@ class AutoResearchContract(unittest.TestCase):
                   self.f.generate(lease['phase'],lease['request']['payload'],cancelled,route)['data'])
             return {'data':data,'receipt':{'session_id':'synthetic-'+lease['attempt_id'],'provider':route['provider'],
                 'model':route['model'],'finish_reason':'completed','tools_used':[]}}
-        self.execute(native)
+        # A legacy request lacked the schema length bound, so its completed
+        # receipt could reach the domain validator. Modern requests are rejected
+        # by the broker before the domain sees an oversized query.
+        from market_research.model import output_schema
+        legacy_schema=output_schema('planning')
+        del legacy_schema['properties']['query_ru']['maxLength']
+        with patch('market_research.model.output_schema',return_value=legacy_schema):
+            self.execute(native)
         failed=self.app.market_research.get(sent['research_job']['task_id'])
         self.assertEqual(failed['error']['code'],'market_research_invalid_plan')
         self.app.market_research.resume(failed['task_id'],failed['revision'],'explicit-domain-retry')

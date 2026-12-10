@@ -9,7 +9,7 @@ import sys
 import time
 import urllib.request
 import webbrowser
-from runtime import ROOT, STATE, PORT, ensure, health, request, token
+from runtime import ROOT, STATE, PORT, ensure, health, open_loopback, request, token
 
 
 def backup():
@@ -71,7 +71,7 @@ def main():
         result=backup_restore.drill(STATE)
     else:
         req=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/connections/ticket',data=b'{}',headers={'Content-Type':'application/json','Authorization':'Bearer '+token()})
-        with urllib.request.urlopen(req,timeout=5)as response:ticket=json.load(response)['ticket']
+        with open_loopback(req,timeout=5)as response:ticket=json.load(response)['ticket']
         if not webbrowser.open(f'http://127.0.0.1:{PORT}/open?ticket='+ticket):raise ValueError('browser_open_failed')
         result={'status':'opened','authentication':'single_use_local_ticket'}
     print(json.dumps(result,ensure_ascii=False))

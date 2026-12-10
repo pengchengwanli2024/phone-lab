@@ -31,7 +31,8 @@ FULL_MODULES = FAST_MODULES + ['test_product_evidence', 'test_sourcing_channels'
                                # shared by every schedule, so its suites are part of the full profile.
                                'test_extension_failure', 'test_extension_runtime', 'test_extension_runtime_agents', 'test_extension_runtime_cancellation',
                                'test_extension_runtime_deadlines', 'test_extension_runtime_media', 'test_extension_runtime_network',
-                               'test_extension_runtime_output_contract', 'test_extension_runtime_schedules']
+                               'test_extension_runtime_output_contract', 'test_extension_runtime_schedules',
+                               'test_runtime_loopback']
 GATES = ['python-dependencies', 'node-dependencies', 'browser-dependencies', 'verifier-tests',
          'static', 'generated-sync', 'types', 'frontend-unit', 'python-unit', 'browser-interaction']
 NOT_COVERED = ['Native Harness/Codex/Hermes desktop interaction and host versions',
