@@ -127,7 +127,7 @@ export function Legacy({ tab, demo, theme, caseId, active = true, requestedTab, 
       if (m.type === 'commerce:workspace-navigate' && typeof m.tab === 'string') { navigate(m.tab, typeof m.case_id==='string'&&/^[a-zA-Z0-9_-]{1,160}$/.test(m.case_id)?m.case_id:undefined); return; }
       if (m.type === 'commerce:workspace-selected' && typeof m.case_id === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(m.case_id)) { if(m.research_task_id!=null&&(typeof m.research_task_id!=='string'||(m.research_task_id&&!/^[a-zA-Z0-9_-]{1,160}$/.test(m.research_task_id))))return; if (m.case_id !== caseId) {if(product&&selectedCallback.current)selectedCallback.current(m.case_id,m.research_task_id||'');else navigate('workspace', m.case_id, m.research_task_id||'');} else researchContextCallback.current?.(m.case_id,m.research_task_id||''); return; }
       if (m.type === 'commerce:workspace-dynamic-cost' && typeof m.case_id === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(m.case_id) && (!product||m.case_id===caseId)) { if(costCallback.current)costCallback.current(m.case_id,m.return_delivery===true);else navigate('operations', m.case_id); return; }
-      if (m.type !== 'commerce:call' || typeof m.id !== 'string' || typeof m.tool !== 'string' || !/^commerce_(?:[a-z_]+|a2ui_[a-z_]+)$/.test(m.tool)) return;
+      if (m.type !== 'commerce:call' || typeof m.id !== 'string' || typeof m.tool !== 'string' || !/^commerce_[a-z][a-z0-9_]{0,99}$/.test(m.tool)) return;
       const target = event.source as Window;
       // Mark the parent before issuing the write, rather than relying on the
       // asynchronous child edit-state message to win a navigation race.

@@ -24,8 +24,10 @@ async function loadPureExports() {
     api: async () => ({}),
     errorMessage: e => (e instanceof Error ? e.message : String(e ?? '')),
     errorText: e => String(e ?? ''),
+    newKey: () => 'synthetic-export-key',
     Badge() { return null; },
     Button() { return null; },
+    Dialog() { return null; },
     Empty() { return null; },
     ErrorNotice() { return null; },
     Panel() { return null; },
@@ -178,12 +180,59 @@ test('global-markets-panel enforces UI kit hygiene: no hex colors, no XSS sinks,
     'commerce_market_unit_economics',
     'commerce_marketplace_adapters_status',
     'commerce_marketplace_export_preview',
+    'commerce_marketplace_export_import',
+    'commerce_marketplace_export_history',
   ]) {
     assert.ok(src.includes(tool), `expected tool contract ${tool}`);
   }
-  assert.ok(src.includes('format: expFormat'), 'must pass format (not fmt) to export preview');
+  assert.ok(/format:\s*(?:expFormat|reqFormat)\b/.test(src), 'must pass format (not fmt) to export preview');
+  assert.doesNotMatch(src, /\bfmt\s*:/, 'must never pass fmt key instead of format');
   assert.ok(src.includes('econResult.warnings?.length'), 'must render structured unit economics warnings');
   assert.ok(src.includes('只读预览 · 未入账'), 'must label settlement export preview as read-only');
+});
+
+test('buildExportImportRequest enforces explicit confirmation, SHA-256, store_ref, and fallback date', () => {
+  const sha = 'e'.repeat(64);
+  const valid = gm.buildExportImportRequest({
+    platform: 'amazon',
+    market: 'us',
+    content: 'a\tb\n1\t2',
+    format: 'tsv',
+    storeRef: ' amazon-us-main ',
+    expectedContentSha256: sha,
+    confirmed: true,
+    idempotencyKey: 'idem-1',
+    occurredAtFallback: '2026-12-11',
+    actor: 'ops-lead',
+    synthetic: true,
+  });
+  assert.deepEqual({ ...valid }, {
+    platform: 'amazon',
+    market: 'US',
+    content: 'a\tb\n1\t2',
+    format: 'tsv',
+    store_ref: 'amazon-us-main',
+    expected_content_sha256: sha,
+    confirmed: true,
+    idempotency_key: 'idem-1',
+    occurred_at_fallback: '2026-12-11',
+    actor: 'ops-lead',
+    synthetic: true,
+  });
+  assert.throws(() => gm.buildExportImportRequest({ platform: 'amazon', market: 'US', content: 'x', storeRef: 's1', expectedContentSha256: sha, confirmed: false, idempotencyKey: 'k' }), /confirmation_required/);
+  assert.throws(() => gm.buildExportImportRequest({ platform: 'amazon', market: 'US', content: 'x', storeRef: '', expectedContentSha256: sha, confirmed: true, idempotencyKey: 'k' }), /invalid_store_ref/);
+  assert.throws(() => gm.buildExportImportRequest({ platform: 'amazon', market: 'US', content: 'x', storeRef: 's1', expectedContentSha256: 'bad-sha', confirmed: true, idempotencyKey: 'k' }), /invalid_expected_content_sha256/);
+  assert.throws(() => gm.buildExportImportRequest({ platform: 'amazon', market: 'US', content: 'x', storeRef: 's1', expectedContentSha256: sha, confirmed: true, idempotencyKey: 'k', occurredAtFallback: '2026' }), /invalid_occurred_at_fallback/);
+
+  const history = gm.parseExportHistory({
+    imports: [{ import_id: 'msi_1', platform: 'amazon', market: 'US', store_ref: 'amazon-us-main', content_sha256: sha, line_count: 3, currencies: ['USD'], settlement_batch_id: 'sb_1', synthetic: true }],
+  });
+  assert.equal(history.length, 1);
+  assert.equal(history[0].settlement_batch_id, 'sb_1');
+  assert.equal(history[0].synthetic, true);
+  assert.ok(src.includes("setImportFallbackDate('')"), 'openExportImport must default fallback date to empty (fail closed on undated exports)');
+  assert.doesNotMatch(src, /setImportFallbackDate\(\s*new Date\(/, 'must never fabricate today UTC date as fallback occurred_at');
+  assert.match(src, /function closeExportImport\(\)\s*\{\s*if\s*\(\s*importBusy\s*\|\|\s*importBusyRef\.current\s*\)\s*return;/, 'closeExportImport must block Escape/backdrop/header dismissal while import is in flight');
 });
 
 test('platforms-page mounts GlobalMarketsPanel as a secondary sub-view preserving connections default', async () => {

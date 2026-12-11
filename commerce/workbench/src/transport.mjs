@@ -12,7 +12,7 @@ export function createInvoke({ target, fetcher, timeoutMs = 20000, nonce = '__CO
   };
   target.addEventListener('message', receive);
   async function invoke(tool, args = {}) {
-    if (!/^commerce_(?:[a-z_]+|a2ui_[a-z_]+)$/.test(tool)) throw Error('invalid_tool');
+    if (!/^commerce_[a-z][a-z0-9_]{0,99}$/.test(tool)) throw Error('invalid_tool');
     if (target.parent !== target) {
       const id = target.crypto.randomUUID();
       return new Promise((resolve, reject) => {

@@ -27,6 +27,7 @@ TOOLSET_PREFIXES = {
         'commerce_live_', 'commerce_ops_', 'commerce_operating_control_', 'commerce_operating_loop_',
         'commerce_ozon_price_guard_', 'commerce_order_fulfillment_', 'commerce_fulfillment_',
         'commerce_marketplace_adapters_status', 'commerce_marketplace_order_normalize',
+        'commerce_m1_trial_cockpit_get',
     ),
     'sourcing': (
         'commerce_status', 'commerce_object_search', 'commerce_workspace_', 'commerce_product_evidence_',
@@ -44,6 +45,7 @@ TOOLSET_PREFIXES = {
         'commerce_operating_budget_', 'commerce_unit_economics', 'commerce_restock_plan',
         'commerce_order_import_', 'commerce_ozon_price_guard_read',
         'commerce_market_unit_economics', 'commerce_marketplace_export_preview',
+        'commerce_marketplace_export_import', 'commerce_marketplace_export_history',
     ),
     'system': (
         'commerce_status', 'commerce_operating_health_', 'commerce_acceptance_', 'commerce_backup_',

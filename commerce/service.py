@@ -45,6 +45,11 @@ from feishu_longconn import FeishuLongConn, definitions as feishu_longconn_defin
 import market_profiles
 import marketplace_adapters
 from chrome_companion_bridge import ChromeCompanionBridge, definitions as companion_bridge_definitions
+from m1_trial_cockpit import M1TrialCockpit, definitions as m1_trial_cockpit_definitions
+from marketplace_settlement_import import (
+    MarketplaceSettlementImporter,
+    definitions as marketplace_settlement_import_definitions,
+)
 from layered_memory import LayeredMemory, definitions as memory_definitions
 from knowledge_ranking import ranked_notes
 from research import template as collection_template, validate as collection_check, export as collection_export, digest, canonical
@@ -332,6 +337,8 @@ TOOLS.extend(feishu_longconn_definitions(schema, S))
 TOOLS.extend(market_profiles.definitions(schema, S))
 TOOLS.extend(marketplace_adapters.definitions(schema, S))
 TOOLS.extend(companion_bridge_definitions(schema, S))
+TOOLS.extend(m1_trial_cockpit_definitions(schema, S))
+TOOLS.extend(marketplace_settlement_import_definitions(schema, S))
 
 
 class Commerce:
@@ -440,6 +447,8 @@ class Commerce:
         self.optional_plugins=OptionalPluginRegistry(self.state)
         self.feishu_longconn=FeishuLongConn(self.core,self.state,handlers=self._feishu_handlers())
         self.companion_bridge=ChromeCompanionBridge(self.core,self.state,saver=self.product_evidence.source_save)
+        self.m1_cockpit=M1TrialCockpit(self)
+        self.marketplace_settlement_import=MarketplaceSettlementImporter(self.core,self.settlement_reconciliation)
 
     def _feishu_handlers(self):
         return {
@@ -557,6 +566,8 @@ class Commerce:
         if name in ('commerce_market_profiles_list','commerce_market_compliance_check','commerce_market_unit_economics'):return market_profiles.invoke(name,args)
         if name in ('commerce_marketplace_adapters_status','commerce_marketplace_export_preview','commerce_marketplace_order_normalize'):return marketplace_adapters.invoke(name,args)
         if name in ('commerce_companion_captures_list','commerce_companion_capture_get','commerce_companion_capture_import'):return self.companion_bridge.invoke(name,args)
+        if name=='commerce_m1_trial_cockpit_get':return self.m1_cockpit.invoke(name,args)
+        if name in ('commerce_marketplace_export_import','commerce_marketplace_export_history'):return self.marketplace_settlement_import.invoke(name,args)
         if name=='commerce_ozon_accounts_list':return self.ozon_accounts.listing()
         if name=='commerce_ozon_account_status':return self.ozon_accounts.status(**args)
         if name in ('commerce_web_search','commerce_web_read'):return self.public_web.invoke(name,args)

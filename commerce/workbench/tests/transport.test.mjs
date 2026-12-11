@@ -39,3 +39,14 @@ test('an unacknowledged iframe write stays unknown and is not retried', async ()
   await assert.rejects(invoke('commerce_copilot_send'), /request_outcome_unknown/);
   assert.equal(sent.length, 1); invoke.dispose();
 });
+test('transport allows alphanumeric tool names like commerce_m1_trial_cockpit_get and rejects malformed names', async () => {
+  const { t } = target(); const called = [];
+  const invoke = createInvoke({ target: t, fetcher: async (_url, options) => { called.push(JSON.parse(options.body).tool); return { ok: true, json: async () => ({ ok: true }) }; } });
+  await invoke('commerce_m1_trial_cockpit_get', { market_id: 'ozon_ru' });
+  await invoke('commerce_a2ui_render', {});
+  assert.deepEqual(called, ['commerce_m1_trial_cockpit_get', 'commerce_a2ui_render']);
+  for (const bad of ['commerce_', 'commerce_1bad', 'commerce_Bad', 'other_tool', 'commerce_a;b']) {
+    await assert.rejects(invoke(bad, {}), /invalid_tool/);
+  }
+  invoke.dispose();
+});

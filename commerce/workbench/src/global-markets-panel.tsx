@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { api, errorMessage, errorText } from './api';
-import { Badge, Button, Empty, ErrorNotice, Panel } from './ui';
+import { api, errorMessage, errorText, newKey } from './api';
+import { Badge, Button, Dialog, Empty, ErrorNotice, Panel } from './ui';
 
 export interface MarketProfile {
   market_id: string;
@@ -129,6 +129,33 @@ export interface ExportPreviewResult {
   totals: { currency: string; category: string; amount: string; line_count?: number }[];
   lines: ExportPreviewLine[];
   warnings: string[];
+}
+
+export interface ExportImportReceipt {
+  import_id: string;
+  platform: string;
+  market: string;
+  store_ref: string;
+  format?: string;
+  synthetic?: boolean;
+  content_sha256: string;
+  line_count: number;
+  currencies: string[];
+  totals?: Record<string, Record<string, string>>;
+  settlement_batch_id: string;
+  actor?: string;
+  imported_at?: string;
+  reused?: boolean;
+  already_imported?: boolean;
+  dedup_reason?: string | null;
+}
+
+export interface ExportPreviewSnapshot {
+  platform: string;
+  market: string;
+  format: string;
+  content: string;
+  content_sha256: string;
 }
 
 export type MarketRegionGroup = 'all' | 'ozon' | 'amazon' | 'tiktok' | 'mercado';
@@ -369,6 +396,78 @@ export function normalizeExportPreview(raw: unknown): ExportPreviewResult {
   };
 }
 
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const ISO_DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
+
+export function buildExportImportRequest(input: {
+  platform: string;
+  market: string;
+  content: string;
+  format?: string;
+  storeRef: string;
+  expectedContentSha256: string;
+  confirmed: boolean;
+  idempotencyKey: string;
+  occurredAtFallback?: string;
+  actor?: string;
+  synthetic?: boolean;
+}): Record<string, unknown> {
+  if (input.confirmed !== true) throw Error('confirmation_required');
+  const store_ref = input.storeRef.trim();
+  if (!store_ref || store_ref.length > 100) throw Error('invalid_store_ref');
+  const expected_content_sha256 = input.expectedContentSha256.trim().toLowerCase();
+  if (!SHA256_RE.test(expected_content_sha256)) throw Error('invalid_expected_content_sha256');
+  const idempotency_key = input.idempotencyKey.trim();
+  if (!idempotency_key || idempotency_key.length > 160) throw Error('invalid_idempotency_key');
+  if (!input.content) throw Error('empty_export_content');
+  const out: Record<string, unknown> = {
+    platform: input.platform.trim(),
+    market: input.market.trim().toUpperCase(),
+    content: input.content,
+    store_ref,
+    expected_content_sha256,
+    confirmed: true,
+    idempotency_key,
+    ...(input.format ? { format: input.format } : {}),
+    ...(input.synthetic ? { synthetic: true } : {}),
+  };
+  const fallback = (input.occurredAtFallback || '').trim();
+  if (fallback) {
+    if (fallback.length < 10 || fallback.length > 40 || !ISO_DATE_PREFIX_RE.test(fallback)) throw Error('invalid_occurred_at_fallback');
+    out.occurred_at_fallback = fallback;
+  }
+  const actor = (input.actor || '').trim();
+  if (actor) out.actor = actor.slice(0, 80);
+  return out;
+}
+
+export function parseExportHistory(raw: unknown): ExportImportReceipt[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const obj = raw as Record<string, unknown>;
+  const rows = Array.isArray(obj.imports) ? obj.imports : [];
+  return rows
+    .filter((row): row is Record<string, unknown> => !!row && typeof row === 'object')
+    .map(row => ({
+      import_id: String(row.import_id ?? ''),
+      platform: String(row.platform ?? ''),
+      market: String(row.market ?? ''),
+      store_ref: String(row.store_ref ?? ''),
+      format: typeof row.format === 'string' ? row.format : undefined,
+      synthetic: row.synthetic === true,
+      content_sha256: String(row.content_sha256 ?? ''),
+      line_count: typeof row.line_count === 'number' ? row.line_count : 0,
+      currencies: Array.isArray(row.currencies) ? row.currencies.map(String) : [],
+      totals: row.totals && typeof row.totals === 'object' ? (row.totals as Record<string, Record<string, string>>) : undefined,
+      settlement_batch_id: String(row.settlement_batch_id ?? ''),
+      actor: typeof row.actor === 'string' ? row.actor : undefined,
+      imported_at: typeof row.imported_at === 'string' ? row.imported_at : undefined,
+      reused: row.reused === true,
+      already_imported: row.already_imported === true,
+      dedup_reason: typeof row.dedup_reason === 'string' ? row.dedup_reason : null,
+    }))
+    .filter(item => !!item.import_id);
+}
+
 function defaultEconomicsForm(market?: MarketProfile): UnitEconomicsForm {
   return {
     market_id: market ? market.market_id : 'ozon_ru',
@@ -435,12 +534,30 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
   const [expContent, setExpContent] = useState('');
   const [expBusy, setExpBusy] = useState(false);
   const [expError, setExpError] = useState('');
+  const [expNotice, setExpNotice] = useState('');
   const [expResult, setExpResult] = useState<ExportPreviewResult | null>(null);
+  const [previewSnap, setPreviewSnap] = useState<ExportPreviewSnapshot | null>(null);
+  const [expHistory, setExpHistory] = useState<ExportImportReceipt[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [importStoreRef, setImportStoreRef] = useState('');
+  const [importFallbackDate, setImportFallbackDate] = useState('');
+  const [importActor, setImportActor] = useState('operator');
+  const [importSynthetic, setImportSynthetic] = useState(false);
+  const [importConfirmed, setImportConfirmed] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState('');
 
   const loadRevRef = useRef(0);
   const compRevRef = useRef(0);
   const econRevRef = useRef(0);
   const expRevRef = useRef(0);
+  const fileReadRevRef = useRef(0);
+  const historyRevRef = useRef(0);
+  const importDialogRevRef = useRef(0);
+  const importBusyRef = useRef(false);
+  const importReqRef = useRef<{ fp: string; key: string } | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -484,9 +601,28 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
     }
   }, []);
 
+  const loadExportHistory = useCallback(async (preserveNotice = false) => {
+    const rev = ++historyRevRef.current;
+    setHistoryBusy(true);
+    if (!preserveNotice) setExpNotice('');
+    try {
+      const raw = await api<unknown>('commerce_marketplace_export_history', { limit: 20 });
+      if (mountedRef.current && rev === historyRevRef.current) setExpHistory(parseExportHistory(raw));
+    } catch (e) {
+      if (mountedRef.current && rev === historyRevRef.current && !isToolUnavailableError(e)) {
+        setExpError(errorText(e));
+      }
+    } finally {
+      if (mountedRef.current && rev === historyRevRef.current) setHistoryBusy(false);
+    }
+  }, []);
+
   useEffect(() => {
-    if (active) void loadOverview();
-  }, [active, loadOverview]);
+    if (active) {
+      void loadOverview();
+      void loadExportHistory(true);
+    }
+  }, [active, loadOverview, loadExportHistory]);
 
   const visibleMarkets = filterMarkets(markets, group, showDeferred);
   const deferredCount = markets.filter(isDeferredMarket).length;
@@ -549,6 +685,14 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
     }
   }
 
+  function invalidateExportDraft() {
+    expRevRef.current += 1;
+    fileReadRevRef.current += 1;
+    setExpBusy(false);
+    setExpResult(null);
+    setPreviewSnap(null);
+  }
+
   function handleExportFile(event: ChangeEvent<HTMLInputElement>) {
     const input = event.target;
     const file = input.files?.[0];
@@ -558,15 +702,20 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
       setExpError('导出文件超过 5 MB 上限，请按结算周期拆分后再预览。');
       return;
     }
+    invalidateExportDraft();
+    const readRev = fileReadRevRef.current;
     const reader = new FileReader();
     reader.onload = () => {
-      if (mountedRef.current && typeof reader.result === 'string') {
+      if (mountedRef.current && readRev === fileReadRevRef.current && typeof reader.result === 'string') {
+        expRevRef.current += 1;
         setExpContent(reader.result);
+        setExpResult(null);
+        setPreviewSnap(null);
         setExpError('');
       }
     };
     reader.onerror = () => {
-      if (mountedRef.current) setExpError('本地文件读取失败，请重新选择或直接粘贴内容。');
+      if (mountedRef.current && readRev === fileReadRevRef.current) setExpError('本地文件读取失败，请重新选择或直接粘贴内容。');
     };
     reader.readAsText(file, 'utf-8');
   }
@@ -584,25 +733,126 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
       return;
     }
     const rev = ++expRevRef.current;
+    const reqPlatform = expPlatform;
+    const reqMarket = expMarket;
+    const reqFormat = expFormat;
     setExpBusy(true);
     setExpError('');
+    setExpNotice('');
     try {
       const raw = await api<unknown>('commerce_marketplace_export_preview', {
-        platform: expPlatform,
-        market: expMarket,
+        platform: reqPlatform,
+        market: reqMarket,
         content: body,
-        format: expFormat,
+        format: reqFormat,
         max_preview_lines: 20,
       });
-      if (mountedRef.current && rev === expRevRef.current) setExpResult(normalizeExportPreview(raw));
+      if (mountedRef.current && rev === expRevRef.current) {
+        const normalized = normalizeExportPreview(raw);
+        setExpResult(normalized);
+        setPreviewSnap(
+          normalized.content_sha256
+            ? { platform: reqPlatform, market: reqMarket, format: reqFormat, content: body, content_sha256: normalized.content_sha256 }
+            : null,
+        );
+      }
     } catch (e) {
       if (mountedRef.current && rev === expRevRef.current) {
         setExpResult(null);
+        setPreviewSnap(null);
         setExpError(isToolUnavailableError(e) ? '结算导出预览工具尚未挂载，待后端接入后可用。' : errorText(e));
       }
     } finally {
       if (mountedRef.current && rev === expRevRef.current) setExpBusy(false);
     }
+  }
+
+  function openExportImport() {
+    if (!previewSnap || !expResult || importBusy || importBusyRef.current) return;
+    importDialogRevRef.current += 1;
+    importReqRef.current = null;
+    setImportStoreRef(`${previewSnap.platform}-${previewSnap.market.toLowerCase()}-main`);
+    setImportFallbackDate('');
+    setImportActor('operator');
+    setImportSynthetic(false);
+    setImportConfirmed(false);
+    setImportError('');
+    setImportBusy(false);
+    setImportOpen(true);
+  }
+
+  function closeExportImport() {
+    if (importBusy || importBusyRef.current) return;
+    importDialogRevRef.current += 1;
+    setImportOpen(false);
+    setImportBusy(false);
+    setImportError('');
+  }
+
+  async function submitExportImport(event: FormEvent) {
+    event.preventDefault();
+    if (!previewSnap || importBusy || importBusyRef.current || !importConfirmed) return;
+    importBusyRef.current = true;
+    const dialogRev = importDialogRevRef.current;
+    setImportBusy(true);
+    setImportError('');
+    let receipt: ExportImportReceipt;
+    try {
+      const fp = JSON.stringify([
+        previewSnap.platform,
+        previewSnap.market,
+        previewSnap.content_sha256,
+        importStoreRef.trim(),
+        importFallbackDate.trim(),
+        importActor.trim(),
+        importSynthetic,
+      ]);
+      if (importReqRef.current?.fp !== fp) importReqRef.current = { fp, key: newKey() };
+      const payload = buildExportImportRequest({
+        platform: previewSnap.platform,
+        market: previewSnap.market,
+        content: previewSnap.content,
+        format: previewSnap.format,
+        storeRef: importStoreRef,
+        expectedContentSha256: previewSnap.content_sha256,
+        confirmed: importConfirmed,
+        idempotencyKey: importReqRef.current.key,
+        occurredAtFallback: importFallbackDate,
+        actor: importActor,
+        synthetic: importSynthetic,
+      });
+      receipt = await api<ExportImportReceipt>('commerce_marketplace_export_import', payload);
+      if (!mountedRef.current) return;
+      if (dialogRev === importDialogRevRef.current) {
+        importReqRef.current = null;
+        setImportOpen(false);
+      }
+      setExpNotice(
+        receipt.reused || receipt.already_imported
+          ? `该结算导出已入账（幂等去重复用，批次 ${receipt.settlement_batch_id}），未重复记账。`
+          : `已确认原子入账 ${receipt.line_count} 条结算明细到对账台账（批次 ${receipt.settlement_batch_id}）。`,
+      );
+    } catch (e) {
+      if (mountedRef.current && dialogRev === importDialogRevRef.current) {
+        const msg = errorMessage(e);
+        setImportError(
+          isToolUnavailableError(e)
+            ? '结算确认入账接口尚未挂载，待后端接入后可用。'
+            : msg === 'export_missing_occurred_at'
+              ? '原导出缺少记账日期，请填写“缺省记账日期（YYYY-MM-DD）”后重试。'
+              : msg === 'invalid_occurred_at_fallback'
+                ? '缺省记账日期格式无效，请使用 YYYY-MM-DD。'
+                : msg === 'content_sha256_mismatch'
+                  ? '导出原文摘要已变化，请重新运行“只读解析预览”后再确认入账。'
+                  : errorText(e),
+        );
+      }
+      return;
+    } finally {
+      importBusyRef.current = false;
+      if (mountedRef.current && dialogRev === importDialogRevRef.current) setImportBusy(false);
+    }
+    await loadExportHistory(true);
   }
 
   const missingCerts = compResult?.missing_certifications || [];
@@ -889,7 +1139,7 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
         )}
       </Panel>
 
-      <Panel title="多平台结算导出预览" action={<Badge tone="blue">只读预览 · 未入账</Badge>}>
+      <Panel title="多平台结算导出预览与确认入账" action={<Badge tone="blue">只读预览 · 确认后入账</Badge>}>
         <form onSubmit={e => void runExportPreview(e)}>
           <div className="r-list-filters">
             <label className="ui-field">平台
@@ -897,6 +1147,7 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
                 const next = e.target.value;
                 setExpPlatform(next);
                 setExpFormat('auto');
+                invalidateExportDraft();
                 const meta = EXPORT_PLATFORMS.find(p => p.id === next);
                 if (meta && !meta.markets.includes(expMarket)) setExpMarket(meta.markets[0]);
               }}>
@@ -904,12 +1155,12 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
               </select>
             </label>
             <label className="ui-field">站点
-              <select aria-label="结算导出站点" value={expMarket} onChange={e => setExpMarket(e.target.value)}>
+              <select aria-label="结算导出站点" value={expMarket} onChange={e => { setExpMarket(e.target.value); invalidateExportDraft(); }}>
                 {activeExportMeta.markets.map(m => <option key={m} value={m}>{m}</option>)}
               </select>
             </label>
             <label className="ui-field">格式
-              <select aria-label="结算导出格式" value={expFormat} onChange={e => setExpFormat(e.target.value)}>
+              <select aria-label="结算导出格式" value={expFormat} onChange={e => { setExpFormat(e.target.value); invalidateExportDraft(); }}>
                 <option value="auto">自动识别</option>
                 <option value="tsv">TSV</option>
                 <option value="csv">CSV</option>
@@ -921,14 +1172,15 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
             </label>
           </div>
           <label className="ui-field">粘贴结算导出原文
-            <textarea rows={4} value={expContent} onChange={e => setExpContent(e.target.value)} placeholder="粘贴 Amazon TSV/CSV、TikTok Shop 或 Mercado Libre 结算报表片段（仅只读解析，不写库）" />
+            <textarea rows={4} value={expContent} onChange={e => { setExpContent(e.target.value); invalidateExportDraft(); }} placeholder="粘贴 Amazon TSV/CSV、TikTok Shop 或 Mercado Libre 结算报表片段（仅只读解析，确认弹窗后才写入本机账本）" />
           </label>
           <div className="r-form-actions">
             <Button type="submit" primary disabled={expBusy}>{expBusy ? '解析中…' : '只读解析预览'}</Button>
-            <Button onClick={() => { setExpContent(''); setExpResult(null); setExpError(''); }}>清空</Button>
+            <Button onClick={() => { setExpContent(''); invalidateExportDraft(); setExpError(''); setExpNotice(''); }}>清空</Button>
           </div>
         </form>
         <ErrorNotice>{expError}</ErrorNotice>
+        {expNotice && <p className="r-feedback" role="status">{expNotice}</p>}
         {expResult && (
           <div className="r-stage" aria-label="结算导出解析结果">
             <div className="r-scope-line">
@@ -938,6 +1190,7 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
               <span>跳过：{expResult.skipped_rows}</span>
               {expResult.formula_cells_sanitized > 0 && <span>已净化公式单元：{expResult.formula_cells_sanitized}</span>}
               {expResult.content_sha256 && <span>SHA-256：{expResult.content_sha256.slice(0, 12)}</span>}
+              <Button primary disabled={!previewSnap || expResult.line_count === 0} onClick={openExportImport}>确认入账到对账台账</Button>
             </div>
             {expResult.totals.length > 0 && (
               <div className="r-table-wrap" tabIndex={0} aria-label="结算分类汇总">
@@ -972,7 +1225,72 @@ export function GlobalMarketsPanel({ active = true, embedded = false }: { active
             {expResult.warnings.length > 0 && <p className="r-footnote">提示：{expResult.warnings.join('；')}</p>}
           </div>
         )}
+
+        <div className="r-stage" aria-label="已确认入账结算批次历史">
+          <header>
+            <strong>已入账结算批次历史</strong>
+            <Button disabled={historyBusy} onClick={() => void loadExportHistory()}>{historyBusy ? '读取中…' : '刷新入账历史'}</Button>
+          </header>
+          {expHistory.length > 0 ? (
+            <div className="r-table-wrap" tabIndex={0} aria-label="多平台结算入账记录表">
+              <table>
+                <thead><tr><th>平台 / 站点</th><th>店铺标识</th><th>明细数 / 币种</th><th>对账批次</th><th>SHA-256</th></tr></thead>
+                <tbody>
+                  {expHistory.map(row => (
+                    <tr key={row.import_id}>
+                      <td>{row.platform} · {row.market}{row.synthetic ? '（示例）' : ''}</td>
+                      <td>{row.store_ref}</td>
+                      <td>{row.line_count} 条 · {row.currencies.join('/') || '—'}</td>
+                      <td>{row.settlement_batch_id}</td>
+                      <td><code>{row.content_sha256.slice(0, 12)}</code></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Empty>{historyBusy ? '正在读取已入账结算批次…' : '暂无已确认导入的多平台结算批次。'}</Empty>
+          )}
+        </div>
       </Panel>
+
+      {importOpen && previewSnap && expResult && (
+        <Dialog title="确认入账到对账台账" close={closeExportImport}>
+          <form onSubmit={e => void submitExportImport(e)}>
+            <div className="r-tags">
+              <Badge tone="blue">{previewSnap.platform} · {previewSnap.market}</Badge>
+              <Badge tone="gray">SHA-256 {previewSnap.content_sha256.slice(0, 12)}</Badge>
+              <Badge tone="gray">{expResult.line_count} 条明细</Badge>
+            </div>
+            <ErrorNotice>{importError}</ErrorNotice>
+            <div className="r-cost-fields">
+              <label className="ui-field">归属店铺引用（store_ref）
+                <input required maxLength={100} value={importStoreRef} disabled={importBusy} onChange={e => setImportStoreRef(e.target.value)} placeholder="如 amazon-us-main" />
+              </label>
+              <label className="ui-field">缺省记账日期（YYYY-MM-DD，原表缺日期时使用）
+                <input type="date" value={importFallbackDate} disabled={importBusy} onChange={e => setImportFallbackDate(e.target.value)} />
+              </label>
+              <label className="ui-field">确认操作人（actor）
+                <input maxLength={80} value={importActor} disabled={importBusy} onChange={e => setImportActor(e.target.value)} placeholder="operator" />
+              </label>
+            </div>
+            <label className="r-alert-confirm">
+              <input type="checkbox" checked={importSynthetic} disabled={importBusy} onChange={e => setImportSynthetic(e.target.checked)} />
+              <span>标记为合成/示例对账批次（synthetic=true，与真实账本隔离）</span>
+            </label>
+            <label className="r-alert-confirm">
+              <input type="checkbox" required checked={importConfirmed} disabled={importBusy} onChange={e => setImportConfirmed(e.target.checked)} />
+              <span>我已核对预览明细与 SHA-256 摘要，明确确认原子入账到本机对账账本；同内容幂等防重，不发起任何外部平台操作。</span>
+            </label>
+            <div className="r-form-actions">
+              <Button type="submit" primary disabled={importBusy || !importConfirmed || !importStoreRef.trim()}>
+                {importBusy ? '原子入账中…' : '确认原子入账'}
+              </Button>
+              <Button disabled={importBusy} onClick={closeExportImport}>取消</Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
     </div>
   );
 }

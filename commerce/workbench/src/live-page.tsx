@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { callTool, errorMessage } from './api';
+import { OzonFinanceGuardPanel } from './ozon-finance-guard-panel';
 import { Badge, Button, Empty, ErrorNotice, Panel } from './ui';
 
 type LiveStatus = {
@@ -130,6 +131,7 @@ export function LivePage({
   const [input, setInput] = useState<Record<string, string>>({});
   const [basis, setBasis] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [subView, setSubView] = useState<'overview' | 'finance-guard'>('overview');
 
   const loadRevRef = useRef(0);
   const scopeShaRef = useRef<string | undefined>(undefined);
@@ -323,6 +325,14 @@ export function LivePage({
         </div>
       </div>
 
+      <div className="r-tabs" role="group" aria-label="Ozon 经营视图">
+        <Button aria-pressed={subView === 'overview'} onClick={() => setSubView('overview')}>Ozon 经营概览</Button>
+        <Button aria-pressed={subView === 'finance-guard'} onClick={() => setSubView('finance-guard')}>2026 应计财务与底价锁</Button>
+      </div>
+
+      {subView === 'finance-guard' ? (
+        <OzonFinanceGuardPanel active={active && subView === 'finance-guard'} embedded />
+      ) : <>
       <ErrorNotice>{error}</ErrorNotice>
       {notice && <div className="adoption-notice" role="status">{notice}</div>}
 
@@ -562,6 +572,7 @@ export function LivePage({
           )}
         </Panel>
       </div>
+      </>}
     </div>
   );
 }
