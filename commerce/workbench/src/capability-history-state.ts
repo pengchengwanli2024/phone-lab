@@ -1,27 +1,18 @@
-/** Read-only projection of existing memory and skill-task records. Nothing here is inferred. */
+/** Read-only projection of existing memory records. Nothing here is inferred. */
 export interface MemoryRecord {
   id: string; layer: string; content: string; title?: string; status: string; effective_status: string;
   revision: number; synthetic: boolean; created_at?: number; invalid_reason?: string | null;
   supersedes?: { id: string; revision: number };
 }
-export interface SkillCase {
-  id: string; skill_id: string; mode_id?: string | null; source_sha256?: string; adapter?: string | null;
-  status: string; created_at?: string; synthetic: boolean;
-}
-export interface LibrarySource { id: string; commit: string; skills: number }
 export interface HistoryRow {
-  key: string; kind: 'memory' | 'skill'; at: number | null; label: string; title: string;
+  key: string; kind: 'memory'; at: number | null; label: string; title: string;
   status: string; tone: 'gray' | 'warning'; meta: string[];
 }
 
 const memoryStatus: Record<string, string> = {
   proposed: '待确认', confirmed: '已人工确认', active: '有效摘要', stale: '来源或事实已失效', withdrawn: '已撤回',
 };
-const caseStatus: Record<string, string> = {
-  prepared: '已准备，未执行', needs_inputs: '缺少输入', guidance_ready: '仅流程说明', running: '执行中',
-  interrupted: '已中断，结果未知', completed: '已完成本机计算', failed: '执行失败',
-};
-const warning = new Set(['stale', 'withdrawn', 'interrupted', 'failed', 'needs_inputs']);
+const warning = new Set(['stale', 'withdrawn']);
 /** Unknown codes stay visible instead of being mapped to a neighbouring state. */
 const named = (table: Record<string, string>, code: string) => table[code] || `原记录：${code}`;
 const short = (value: string, size: number) => value.length > size ? value.slice(0, size) + '…' : value;
@@ -41,24 +32,9 @@ export function memoryRows(items: MemoryRecord[]): HistoryRow[] {
   });
 }
 
-/** The case list is not scoped by the backend; keep only the page's own data range. */
-export function skillRows(cases: SkillCase[], demo: boolean): HistoryRow[] {
-  return cases.filter(item => item.synthetic === demo).map(item => {
-    const parsed = item.created_at ? Date.parse(item.created_at) : NaN;
-    const meta = [item.adapter ? '离线计算器' : '无本机计算器'];
-    if (item.mode_id) meta.push(`模式 ${item.mode_id}`);
-    if (item.source_sha256) meta.push(`技能版本 ${item.source_sha256.slice(0, 8)}`);
-    return {
-      key: 'skill:' + item.id, kind: 'skill' as const, at: Number.isFinite(parsed) ? parsed : null,
-      label: '技能任务', title: item.skill_id, status: named(caseStatus, item.status),
-      tone: warning.has(item.status) ? 'warning' as const : 'gray' as const, meta,
-    };
-  });
-}
-
 /** Newest first; records without a readable time sink to the end rather than getting a guessed one. */
-export function historyRows(items: MemoryRecord[], cases: SkillCase[], demo: boolean): HistoryRow[] {
-  return [...memoryRows(items), ...skillRows(cases, demo)]
+export function historyRows(items: MemoryRecord[]): HistoryRow[] {
+  return [...memoryRows(items)]
     .sort((a, b) => a.at === null ? (b.at === null ? 0 : 1) : b.at === null ? -1 : b.at - a.at);
 }
 

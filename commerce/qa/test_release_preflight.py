@@ -127,11 +127,9 @@ class ReleasePreflight(unittest.TestCase):
    'commerce/model_evaluations.py',
    'commerce/product_identity_mapping.py',
    'commerce/protocol_negotiation.py',
-   'commerce/skill_evaluations.py',
    'commerce/source_privacy.py',
    'commerce/state_migration.py',
    'commerce/verification_scope.py',
-   'commerce/workbench/zod-v3-schema-kind.mjs',
    'commerce/workbench/src/acceptance-index-state.ts',
    'commerce/workbench/src/acceptance-index.css',
    'commerce/workbench/src/acceptance-page.tsx',
@@ -153,11 +151,8 @@ class ReleasePreflight(unittest.TestCase):
    'commerce/phone_screen.py',
    'commerce/trial_cost.py',
    'commerce/team_access.py',
-   'commerce/device_access.py',
-   'commerce/mobile_app.py',
    'commerce/optional-runtime.json',
    'commerce/OPTIONAL_RUNTIME.md',
-   'commerce/web/mobile/index.html',
    'commerce/workbench/licenses/DEPENDENCY_LICENSES.json',
   ):
    self.assertIn(name,OWNED)
@@ -279,6 +274,15 @@ class ReleasePreflight(unittest.TestCase):
   self.assertTrue(support['hash_verified'])
   self.assertFalse(support['reviewed'])
   self.assertFalse(result['legal_approval'])
+  evidence.write_text(json.dumps({
+   'schema': 'commerce-node-license-evidence-v1',
+   'packages': [],
+  }))
+  lock['packages']['node_modules/without-license']['license'] = 'MIT'
+  lock_path.write_text(json.dumps(lock))
+  clean = dependency_inventory(self.root)
+  self.assertEqual(clean['node_license_evidence']['status'], 'not_required')
+  self.assertEqual(clean['node_inventory'][0]['missing_license_metadata_count'], 0)
 
  def clean_install_receipt(self):
   files = {
@@ -286,8 +290,7 @@ class ReleasePreflight(unittest.TestCase):
    'commerce/workbench/package-lock.json': '{"lockfileVersion":3}\n',
    'commerce/workbench/map/package.json': '{"name":"synthetic-map"}\n',
    'commerce/workbench/map/package-lock.json': '{"lockfileVersion":3}\n',
-   'commerce/requirements.txt': 'PyYAML==6.0.3\n',
-   'commerce/a2ui/requirements.txt': 'jsonschema==4.26.0\n',
+   'commerce/requirements.txt': 'PyYAML==6.0.3\njsonschema==4.26.0\n',
    'scripts/clean_install_verify.py': '# synthetic verifier\n',
   }
   hashes = {}

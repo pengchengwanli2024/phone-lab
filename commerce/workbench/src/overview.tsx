@@ -108,7 +108,7 @@ export function Overview({ demo, navigate, active = true, onThread, onResearch, 
       if (action.type === 'thread') onThread(action.id);
       else if (action.type === 'research') onResearch(action.id);
       else if(action.type==='followup')setFollowupId(action.id);
-      else navigate('old:agent', action.id);
+      else navigate('agent', action.id);
     } catch (failure) { setOpenError(errorText(failure)); }
     finally { setOpening(''); }
   }
@@ -116,7 +116,7 @@ export function Overview({ demo, navigate, active = true, onThread, onResearch, 
     if(action.type==='thread')onThread(action.id);
     else if(action.type==='research')onResearch(action.id);
     else if(action.type==='tasks')navigate('tasks');
-    else navigate('old:agent',action.id);
+    else navigate('agent',action.id);
   }
   const { notices, inProgress } = overviewWorkQueue(data.tasks, attention.items, data.alerts);
   const {running,parked}=splitInProgress(inProgress,dispatch);

@@ -34,6 +34,3 @@ def revalidate(service,observation):
         current=listing(service,data['target'])
         if current['preview_sha256']!=data['preview_sha256'] or current['image_binding']!=data['image_binding'] or current.get('selection_review')!=data.get('selection_review'):
             raise ValueError('agent_workspace_evidence_changed')
-    elif name=='commerce_skills_readiness':
-        current=service.skills.readiness(data['skill_id'])
-        if current!=data:raise ValueError('agent_workspace_evidence_changed')

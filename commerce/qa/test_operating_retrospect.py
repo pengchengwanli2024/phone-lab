@@ -28,7 +28,7 @@ class OperatingRetrospectTests(unittest.TestCase):
         return self.app.invoke('commerce_operating_retrospect_get', kw, 'test')
     def counts(self):
         with self.app.core.db() as db:
-            return [db.execute('SELECT count(*) FROM ' + t).fetchone()[0] for t in ('tasks', 'agent_runs', 'engineering_runs')]
+            return [db.execute('SELECT count(*) FROM ' + t).fetchone()[0] for t in ('tasks', 'agent_runs')]
 
     def test_no_failures_means_no_candidates_and_nothing_is_created(self):
         before = self.counts();value = self.get()
@@ -85,25 +85,6 @@ class OperatingRetrospectTests(unittest.TestCase):
         by = {c['id']: c for c in self.get()['candidates']}
         self.assertEqual(by['operating_loop:agent_case_unavailable']['fix_first'], 'inputs')
         self.assertEqual(by['operating_loop:operating_loop_unknown']['count'], 2)
-
-    def test_candidates_state_whether_the_engineering_executor_can_take_them(self):
-        self.http('ozon_rate_limited', 3);self.http('ozon_network_error', 2)
-        for i in range(2): self.run_failed('u' + str(i), 'agent_provider_outcome_unknown', status='unknown')
-        value = self.get();by = {c['id']: c for c in value['candidates']}
-        # Only the exact failure a registered recipe covers is marked; the rest of the domain is not.
-        self.assertEqual(by['store_read:ozon_rate_limited']['engineering_feature'], 'ozon-read-backoff')
-        self.assertIsNone(by['store_read:ozon_network_error']['engineering_feature'])
-        self.assertEqual(by['model_request:agent_provider_outcome_unknown']['engineering_feature'], 'model-attempt-outcome')
-        self.assertEqual(value['engineering']['covered_candidates'], ['model_request:agent_provider_outcome_unknown', 'store_read:ozon_rate_limited'])
-        self.assertEqual(value['engineering']['uncovered_domains'], ['store_read'])
-        self.assertFalse(value['engineering']['automatic_work_orders'])
-
-    def test_every_mapped_recipe_is_registered_and_loads_within_the_executor_limits(self):
-        import operating_retrospect
-        from engineering.features import FeatureMap
-        catalog = FeatureMap(Path(__file__).resolve().parents[2])
-        for feature in set(operating_retrospect.FEATURES.values()):
-            with self.subTest(feature=feature): self.assertEqual(catalog.get(feature)['id'], feature)
 
     def ext_failed(self, ident, cause=None, error='extension_execution_failed'):
         doc = {'id': ident, 'error': error, **({'error_cause': cause} if cause else {})}

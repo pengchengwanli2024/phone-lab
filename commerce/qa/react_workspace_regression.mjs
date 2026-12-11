@@ -66,7 +66,6 @@ const invoke = async (tool, args = {}) => {
 };
 const inventory = async () => ({
   tasks: (await invoke('commerce_task_list')).tasks.length,
-  surfaces: (await invoke('commerce_a2ui_list')).surfaces.length,
   threads: (await invoke('commerce_copilot_list')).threads.length,
 });
 async function find(route) {
@@ -173,43 +172,42 @@ try {
   checks.push('Product assistant toggles, settings cancellation and local user status preserve the mounted frame and unsaved input');
 
   before=await inventory();
-  assert.deepEqual(before,{...initialInventory,surfaces:initialInventory.surfaces+1},'Opening the canonical bound cost form initializes exactly one surface without tasks or conversations');
+  assert.deepEqual(before,initialInventory,'Opening the canonical bound cost form does not create tasks or conversations');
   await generalCost();
   const cost = page.locator('.r-cost-page');
   await cost.locator('input[name="price"]').fill('129');
   assert.match(await cost.innerText(), /未关联商品/);
-  assert.deepEqual(await inventory(), before, 'Opening general cost must not create tasks, surfaces or conversations');
+  assert.deepEqual(await inventory(), before, 'Opening general cost must not create tasks or conversations');
   checks.push('General-cost initial load is read-only');
 
   await find('restock');
-  const legacy = page.frameLocator('iframe[title="专业业务模块"]');
-  await legacy.locator('#analysis-available').fill('77');
-  assert.equal(await legacy.locator('#commerce-copilot,.workspace-assistant-rail').count(), 0);
-  await find('support'); await legacy.locator('.business-root').waitFor();
-  assert.equal(await legacy.locator('#business-mode option[value=synthetic]').count(),1);
-  await find('connections'); await legacy.locator('.connections-root').waitFor();
-  assert.equal(await legacy.locator('[data-connection-action="ozon-setup"]').count(), 1);
-  assert.equal(await legacy.locator('[data-connection-action="platform-setup"]').count(), 1);
+  await page.locator('#analysis-available').fill('77');
+  assert.equal(await page.locator('iframe[title="专业业务模块"]').count(), 0);
+  await find('support'); await page.locator('.business-root').waitFor();
+  assert.equal(await page.locator('#business-mode option[value=synthetic]').count(),1);
+  await find('connections'); await page.locator('.connections-root').waitFor();
+  assert.equal(await page.locator('[data-connection-action="ozon-setup"]').count(), 1);
+  assert.equal(await page.locator('[data-connection-action="platform-setup"]').count(), 1);
   checks.push('Support and the unique connection hub retain original leaf routes without a second assistant');
   if (process.env.QA_CHANNELS === '1') {
-    const channels = legacy.locator('section[aria-label="消息渠道"]');
+    const channels = page.locator('section[aria-label="消息渠道"]');
     await channels.locator('[data-channel-action="edit"][data-channel="feishu"]').waitFor();
     assert.equal(await channels.locator('tbody tr').count(), 4);
     await channels.locator('[data-channel-action="edit"][data-channel="feishu"]').click();
-    await legacy.locator('#channel-label').fill('Synthetic channel <label>');
-    await legacy.locator('#channel-selected').check();
-    await legacy.locator('#channel-save').click();
-    await legacy.locator('#channel-mode').waitFor({state:'detached'});
+    await page.locator('#channel-label').fill('Synthetic channel <label>');
+    await page.locator('#channel-selected').check();
+    await page.locator('#channel-save').click();
+    await page.locator('#channel-mode').waitFor({state:'detached'});
     const plan = (await invoke('commerce_channel_status')).channels[0].binding;
     assert.equal(plan.label, 'Synthetic channel <label>'); assert.equal(plan.selected, true); assert.equal(plan.revision, '1');
     await channels.locator('[data-channel-action="edit"][data-channel="feishu"]').click();
-    assert.equal(await legacy.locator('#channel-label').inputValue(), plan.label);
-    await legacy.locator('#channel-label').fill('Synthetic unsaved second edit');
+    assert.equal(await page.locator('#channel-label').inputValue(), plan.label);
+    await page.locator('#channel-label').fill('Synthetic unsaved second edit');
     await invoke('commerce_channel_configure', {channel:'feishu',mode:'app',selected:true,label:'Synthetic concurrent update',expected_revision:'1'});
-    await legacy.locator('#channel-save').click();
-    await legacy.locator('#channel-edit-error').getByText('配置已有新版本', {exact:false}).waitFor();
-    assert.equal(await legacy.locator('#channel-label').inputValue(), 'Synthetic unsaved second edit');
-    await legacy.getByRole('dialog').getByRole('button', {name:'关闭',exact:true}).click();
+    await page.locator('#channel-save').click();
+    await page.locator('#channel-edit-error').getByText('配置已有新版本', {exact:false}).waitFor();
+    assert.equal(await page.locator('#channel-label').inputValue(), 'Synthetic unsaved second edit');
+    await page.getByRole('dialog').getByRole('button', {name:'关闭弹窗',exact:true}).click();
     checks.push('Four-channel configuration persists escaped labels and rejects a stale revision while preserving unsaved input');
 
     // Hold only this synthetic mutation's response after its real local commit.
@@ -225,27 +223,26 @@ try {
     try {
       await channels.locator('[data-channel-action="refresh"]').click();
       await channels.locator('[data-channel-action="edit"][data-channel="feishu"]').click();
-      await legacy.locator('#channel-label').fill('Synthetic delayed save');
-      await legacy.locator('#channel-save').click(); await didCommit;
-      await legacy.getByRole('dialog').getByRole('button', {name:'关闭',exact:true}).click();
+      await page.locator('#channel-label').fill('Synthetic delayed save');
+      await page.locator('#channel-save').click(); await didCommit;
+      await page.getByRole('dialog').getByRole('button', {name:'关闭弹窗',exact:true}).click();
       await channels.locator('[data-channel-action="edit"][data-channel="dingtalk"]').click();
-      await legacy.locator('#channel-label').fill('Synthetic next-dialog draft');
+      await page.locator('#channel-label').fill('Synthetic next-dialog draft');
       release(); await page.waitForLoadState('networkidle');
-      assert.match(await legacy.getByRole('dialog').innerText(), /钉钉/);
-      assert.equal(await legacy.locator('#channel-label').inputValue(), 'Synthetic next-dialog draft');
-      await legacy.getByRole('dialog').getByRole('button', {name:'关闭',exact:true}).click();
+      assert.match(await page.getByRole('dialog').innerText(), /钉钉/);
+      assert.equal(await page.locator('#channel-label').inputValue(), 'Synthetic next-dialog draft');
+      await page.getByRole('dialog').getByRole('button', {name:'关闭弹窗',exact:true}).click();
     } finally { release(); await page.unroute('**/v1/invoke',handler); }
     checks.push('A delayed committed channel save cannot close a newer dialog or erase its draft');
     const initialTheme=await page.locator('#react-theme').inputValue();
     await page.locator('#react-theme').selectOption('dark');
     await page.setViewportSize({width:390,height:844});
     await channels.locator('[data-channel-action="edit"][data-channel="dingtalk"]').click();
-    const modalBox=await legacy.getByRole('dialog').boundingBox();
+    const modalBox=await page.getByRole('dialog').boundingBox();
     assert.ok(modalBox.x>=0&&modalBox.x+modalBox.width<=391);
     assert.ok(await page.locator('html').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
-    assert.ok(await legacy.locator('html').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
     await page.screenshot({path:path.join(output,'isolated-channels-mobile-dark.png')});
-    await legacy.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'关闭弹窗',exact:true}).click();
     await page.setViewportSize({width:1440,height:960});
     await page.locator('#react-theme').selectOption(initialTheme);
     checks.push('Channel selection remains operable at 390px in dark mode without overflowing either document');
@@ -256,7 +253,7 @@ try {
   assert.equal(await page.locator('iframe[title="完整商品内容编辑"]').getAttribute('srcdoc'), originalFrame);
   await generalCost(); assert.equal(await cost.locator('input[name="price"]').inputValue(), '129');
   assert.match(await cost.innerText(), /未关联商品/);
-  await find('restock'); assert.equal(await legacy.locator('#analysis-available').inputValue(), '77');
+  await find('restock'); assert.equal(await page.locator('#analysis-available').inputValue(), '77');
   checks.push('Product frame and assistant draft, general-cost input and restock input survive module round trips');
 
   // Keyboard resizing exercises the actual root-to-product layout bridge.
@@ -299,7 +296,7 @@ try {
   await find('workspace');
   await generalCost(); await cost.locator('input[name="price"]').waitFor();
   assert.deepEqual(await inventory(), before, 'General-cost refresh/reopen must stay read-only');
-  checks.push('Refreshing and reopening general cost do not create tasks or surfaces');
+  checks.push('Refreshing and reopening general cost do not create tasks or conversations');
 
   // The fixture patches only the model provider; the UI, HTTP, dialogue store
   // and bounded read executor are real. No real model or marketplace is called.
@@ -320,7 +317,6 @@ try {
   const dialogue = await invoke('commerce_copilot_get', { thread_id: conversations.threads[0].id });
   assert.equal(dialogue.turns.length, 1);
   assert.equal((await inventory()).tasks, before.tasks);
-  assert.equal((await inventory()).surfaces, before.surfaces);
   checks.push('A single explicit synthetic-model dialogue returns through the real shared assistant without duplicate turns or tasks');
   }
   if (process.env.COMMERCE_QA_INTEL === '1') {

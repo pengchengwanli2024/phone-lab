@@ -15,17 +15,16 @@ import re
 import secrets
 import sqlite3
 
-from assistant_team import PRIVATE
 from extension_runtime.validation import redact
 
-ORIGINS = {'agent': 'agent_runs', 'skills': 'extension_runs',
-           'assistant-team': 'assistant_team_discussions'}
+PRIVATE = re.compile(r'sk-[A-Za-z0-9_-]{12,}|(?:api[_ -]?key|password|secret|token)\s*[:=]\s*\S+|authorization\s*:\s*(?:bearer|basic)\b|\bbearer\s+[A-Za-z0-9_./+=-]{8,}|(?:ghp_|github_pat_)[A-Za-z0-9_]{12,}|/(?:Users|home)/[^\s]+', re.I)
+ORIGINS = {'agent': 'agent_runs', 'skills': 'extension_runs'}
 ACTIVE = {'queued', 'running', 'cancel_requested', 'cancelling'}
 READ_ONLY = {'commerce_execution_history'}
 
 
 def tools(schema):
-    return [('commerce_execution_history', '只读分页检索模型、能力和团队的全部本地执行元信息；保留原状态，不执行或恢复', schema({
+    return [('commerce_execution_history', '只读分页检索模型和能力的全部本地执行元信息；保留原状态，不执行或恢复', schema({
         'origin': {'type': 'string', 'enum': ['all', *ORIGINS]},
         'query': {'type': 'string', 'maxLength': 200},
         'status': {'type': 'string', 'maxLength': 64},
@@ -125,54 +124,13 @@ class ExecutionHistory:
             raise ValueError('execution_history_invalid_cursor') from None
 
     @staticmethod
-    def _team_status(db, row):
-        members, state, mode, plan_length = row[6:10]
-        state = _status(state)
-        if state in ('blocked', 'unknown', 'failed', 'interrupted', 'awaiting_input', 'awaiting_review'):
-            return state
-        if members is None:
-            return None
-        statuses = []
-        for member in json.loads(members):
-            if not isinstance(member, dict) or not isinstance(member.get('run_id'), str):
-                return None
-            base = member.get('continuation_run_id', member['run_id'])
-            research = db.execute("SELECT CASE WHEN json_valid(j.document) THEN json_extract(j.document,'$.status') END FROM market_research_runs r LEFT JOIN market_research_jobs j ON j.task_id=r.task_id WHERE r.run_id=?", (base,)).fetchone()
-            if research:
-                status = _status(research[0])
-            else:
-                run = db.execute('SELECT status FROM agent_runs WHERE id=?', (base,)).fetchone()
-                status = _status(run[0]) if run else None
-            if status is None:
-                return None
-            statuses.append(status)
-        # Same precedence as TeamDiscussions.get, from stored references only.
-        if any(s in ACTIVE for s in statuses):
-            status = 'queued' if all(s == 'queued' for s in statuses) else 'running'
-        elif 'unknown' in statuses:
-            status = 'unknown'
-        elif statuses and len(set(statuses)) == 1:
-            status = statuses[0]
-        else:
-            status = 'partial'
-        if state == 'cancelled':
-            return 'cancelling' if any(s in ACTIVE for s in statuses) else 'unknown' if 'unknown' in statuses else 'cancelled'
-        if mode == 'collaborate':
-            if state == 'completed':
-                return 'completed'
-            if (state == 'running' and not any(s in ACTIVE for s in statuses)
-                    or plan_length is not None and len(statuses) < plan_length and status == 'completed'):
-                return 'running'
-        return status
-
-    @staticmethod
     def _rows(db, marks, origin, last):
         # Extract only list metadata. Request/result/model/pins objects never
         # leave SQLite; the frozen capability name is selected as a scalar.
         sql = """WITH history AS (
           SELECT 'agent' origin,id,history_time(created) at,status,
             CASE WHEN json_valid(payload) AND json_type(payload,'$.question')='text' THEN json_extract(payload,'$.question') END title,
-            NULL version,NULL members,NULL state,NULL mode,NULL plan_length,NULL redactions
+            NULL version,NULL redactions
           FROM agent_runs WHERE rowid<=?
           UNION ALL
           SELECT 'skills',r.id,history_time(r.created),r.status,
@@ -180,20 +138,11 @@ class ExecutionHistory:
               FROM json_each(CASE WHEN json_valid(r.document) THEN r.document ELSE '{}' END,'$.pins') p WHERE p.key=r.extension_id),
               CASE WHEN json_valid(v.document) AND json_type(v.document,'$.name')='text' THEN json_extract(v.document,'$.name') END),
             CASE WHEN json_valid(r.document) AND json_type(r.document,'$.version')='integer' THEN json_extract(r.document,'$.version') END,
-            NULL,NULL,NULL,NULL,
             (SELECT json_group_array(json_object('id',p.key,'version',json_extract(p.value,'$.version')))
               FROM json_each(CASE WHEN json_valid(r.document) THEN r.document ELSE '{}' END,'$.pins') p
               WHERE p.type='object' AND json_extract(p.value,'$.definition.kind')='plugin')
           FROM extension_runs r LEFT JOIN extension_versions v ON v.id=r.extension_id
             AND v.version=CASE WHEN json_valid(r.document) THEN json_extract(r.document,'$.version') END WHERE r.rowid<=?
-          UNION ALL
-          SELECT 'assistant-team',id,history_time(created),NULL,
-            CASE WHEN json_valid(document) AND json_type(document,'$.question')='text' THEN json_extract(document,'$.question') END,NULL,
-            CASE WHEN json_valid(document) AND json_type(document,'$.members')='array' THEN json_extract(document,'$.members') END,
-            CASE WHEN json_valid(document) THEN json_extract(document,'$.collaboration_state') END,
-            CASE WHEN json_valid(document) THEN json_extract(document,'$.mode') END,
-            CASE WHEN json_valid(document) AND json_type(document,'$.plan')='array' THEN json_array_length(document,'$.plan') END,NULL
-          FROM assistant_team_discussions WHERE rowid<=?
         ) SELECT * FROM history WHERE (?='all' OR origin=?)"""
         args = [marks[key] for key in ORIGINS] + [origin, origin]
         if last:
@@ -235,10 +184,10 @@ class ExecutionHistory:
                 items, secret_cache = [], {}
                 for row in self._rows(db, marks, origin, last):
                     source, ident, at, raw_status, title, version = row[:6]
-                    state = self._team_status(db, row) if source == 'assistant-team' else _status(raw_status)
+                    state = _status(raw_status)
                     if not isinstance(ident, str) or not 1 <= len(ident) <= 160 or any(ord(c) < 32 for c in ident):
                         raise ValueError('execution_history_source_unavailable')
-                    title = _title(title, self._secrets(row[10], secret_cache) if source == 'skills' else ())
+                    title = _title(title, self._secrets(row[6], secret_cache) if source == 'skills' else ())
                     if filters['status'] != 'all' and state != filters['status']:
                         continue
                     if query and query not in ' '.join((source + ':' + ident, title or '', state or '')).casefold():

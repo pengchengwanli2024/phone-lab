@@ -13,8 +13,8 @@ export function splitInProgress<T extends {id:string;status:string}>(tasks:T[],d
 export interface CommandItem {id:string;tone:'danger'|'warning'|'blue';title:string;detail:string;target:'operating-control'|'tasks'|'connections'}
 
 const faults:Record<string,string>={
-  media_error:'媒体制作的后台任务正在失败',extension_error:'扩展与定时计划的后台任务正在失败',team_error:'团队触发器的后台任务正在失败',
-  engineering_error:'工程任务的后台调度正在失败',operating_loop_error:'经营回路的后台检查正在失败',
+  media_error:'媒体制作的后台任务正在失败',extension_error:'扩展与定时计划的后台任务正在失败',
+  operating_loop_error:'经营回路的后台检查正在失败',
 };
 
 export interface HealthRead {checks:{id:string;status:string;label:string;detail:string}[]}

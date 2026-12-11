@@ -43,7 +43,7 @@ class BusinessMCP(unittest.TestCase):
         for client in ('codex','hermes','harness'):
             with self.subTest(client=client),self.mcp(client) as process:
                 tools={t['name']:t for t in self.rpc(process,'tools/list',{})['result']['tools']}
-                for name in ('commerce_workspace_quotes','commerce_workspace_quote_compare','commerce_workspace_delivery_get','commerce_workspace_delivery_export','commerce_skills_readiness'):
+                for name in ('commerce_workspace_quotes','commerce_workspace_quote_compare','commerce_workspace_delivery_get','commerce_workspace_delivery_export'):
                     self.assertTrue(tools[name]['annotations']['readOnlyHint'])
                 self.assertFalse(tools['commerce_workspace_quote_save']['annotations']['readOnlyHint'])
                 def call(name,args):
@@ -80,9 +80,6 @@ class BusinessMCP(unittest.TestCase):
                 self.assertEqual(selected['supply_decision']['order_units'],12)
                 review=call('commerce_workspace_delivery_get',{'case_id':self.cid})
                 self.assertFalse(review['external_execution_allowed'])
-                readiness=call('commerce_skills_readiness',{'skill_id':'sealeap-tiktokshop-unit-economics','input':{}})
-                self.assertFalse(readiness['offline_check']['can_request'])
-                self.assertFalse(readiness['external_execution']['available'])
                 denied=self.rpc(process,'tools/call',{'name':'commerce_workspace_quotes','arguments':{'case_id':'another-case'}})['result']
                 self.assertTrue(denied['isError'])
         self.assertEqual(len(self.call('commerce_task_list',{})['tasks']),before)

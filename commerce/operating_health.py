@@ -19,8 +19,8 @@ ORDER = {'ok': 0, 'unknown': 1, 'warning': 2, 'critical': 3}
 AUTO = re.compile(r'auto-commerce-\d{10,20}\.sqlite')
 ANY = re.compile(r'(auto-)?commerce-\d{10,20}\.sqlite')
 KEEP, DAY, RETRY_GAP = 7, 86400, 3600
-FAULTS = {'media_error': '媒体制作', 'extension_error': '扩展与定时计划', 'team_error': '团队触发器',
-          'engineering_error': '工程任务调度', 'operating_loop_error': '经营回路检查'}
+FAULTS = {'media_error': '媒体制作', 'extension_error': '扩展与定时计划',
+          'operating_loop_error': '经营回路检查'}
 SOURCE_NAMES = {'federal-reserve-press': '美联储', 'ecb-press': '欧洲央行', 'eia-energy': 'EIA',
                 'wto-trade': 'WTO', 'hmrc-news': 'HMRC', 'uk-transport-news': '英国交通部',
                 'usgs': 'USGS', 'gdacs': 'GDACS'}

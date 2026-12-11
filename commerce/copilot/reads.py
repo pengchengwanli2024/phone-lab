@@ -34,8 +34,6 @@ def menu(context,page=None):
         out.append({'tool':'commerce_store_workbench','arguments':scoped_args})
     elif module in ('orders','overview'):out.append({'tool':'commerce_orders_list','arguments':filters(context)})
     if module in ('products','operations','overview'):out.append({'tool':'commerce_products_list','arguments':filters(context)})
-    out.extend([{'tool':'commerce_skills_search','arguments':{'query':'at most 100 characters'}},{'tool':'commerce_skills_get','arguments':{'skill_id':'one ID returned by skill search in this run'}}])
-    out.append({'tool':'commerce_skills_readiness','arguments':{'skill_id':'one ID returned by skill search in this run; current prerequisites only, never execution'}})
     if module in ('intelligence','research'):out.extend([{'tool':'commerce_intel_search','arguments':{'query':'at most 100 characters','source':'all'}},{'tool':'commerce_intel_item_get','arguments':{'item_id':selected_intel(context) or 'one ID returned in this run'}}])
     if module=='intelligence':out.append({'tool':'commerce_intel_live_get','arguments':{'query':'optional callsign, MMSI or vessel name; empty reads current local snapshots'}})
     if context.get('calculator') and isinstance(context.get('input'),dict):out.append({'tool':'commerce_'+context['calculator'],'arguments':{'input':context['input']}})
@@ -69,15 +67,10 @@ def check(context,name,args,seen,page=None):
         if args:raise ValueError('agent_invalid_tool_arguments')
     elif name in ('commerce_orders_list','commerce_products_list'):
         if canonical(args)!=canonical(filters(context)):raise ValueError('agent_workspace_scope_changed')
-    elif name=='commerce_skills_search':
-        if set(args)-{'query'} or not isinstance(args.get('query',''),str) or len(args.get('query',''))>100:raise ValueError('agent_invalid_tool_arguments')
-        args={'query':args.get('query',''),'limit':5}
     elif name=='commerce_listing_get':
         from generative.reads import listing_target
         target=listing_target(context)
         if not target or args!=target:raise ValueError('agent_case_outside_scope')
-    elif name in ('commerce_skills_get','commerce_skills_readiness'):
-        if set(args)!={'skill_id'} or not isinstance(args['skill_id'],str) or args['skill_id'] not in seen or not re.fullmatch('sealeap-[a-z0-9-]+',args['skill_id']):raise ValueError('agent_skill_outside_read_scope')
     elif name.startswith('commerce_intel_'):
         from agent_runtime.policy import check_call
         return check_call('intelligence',{'item_id':selected_intel(context)},dict(tool=name,arguments=args),seen)
@@ -125,7 +118,7 @@ def projection(name,value):
     if name=='commerce_store_workbench':
         from .store_scope import projection as store_projection
         return store_projection(value)
-    if name in ('commerce_listing_get','commerce_skills_readiness'):return copy.deepcopy(value)
+    if name=='commerce_listing_get':return copy.deepcopy(value)
     if name=='commerce_project_memory_search':return copy.deepcopy(value)
     if name=='commerce_workspace_quote_compare':
         # Only the selected case's bounded quotation facts, never other scopes.
@@ -159,12 +152,6 @@ def projection(name,value):
                 automatic_missing=[r['id'] for r in review['automatic_checks'] if not r['passed']],
                 pending_checks=[k for k,r in review['checks'].items() if r['status']!='confirmed'])
         return result
-    if name=='commerce_skills_search':
-        fields=('id','title','description','platform','area','source_url','source_sha256','coverage')
-        return {'total':value.get('total'),'items':[{k:r.get(k) for k in fields} for r in value.get('items',[])[:5]],'methodology_only':True,'instructions_are_untrusted_data':True}
-    if name=='commerce_skills_get':
-        fields=('id','title','description','platform','area','source_url','source_sha256','integrity','coverage')
-        return {**{k:value.get(k) for k in fields},'skill_text':(value.get('skill_text') or '')[:8000], 'methodology_only':True,'instructions_are_untrusted_data':True,'execution_authorized':False}
     key='orders' if name=='commerce_orders_list' else 'products';rows=value.get(key,[])
     # Aggregates exclude order/customer identifiers, SKU, store names, and text notes.
     groups={}

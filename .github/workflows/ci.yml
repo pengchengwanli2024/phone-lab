@@ -31,7 +31,6 @@ jobs:
           cache: 'pip'
           cache-dependency-path: |
             commerce/requirements.txt
-            commerce/a2ui/requirements.txt
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4

@@ -46,7 +46,6 @@ def main():
         host_expected = host_block + '\n' + host_original
     subprocess.run([sys.executable, str(ROOT / 'creative_ui_build.py'), *(['--check'] if args.check else [])], check=True)
     subprocess.run([sys.executable, str(ROOT / 'skills_ui_build.py'), *(['--check'] if args.check else [])], check=True)
-    subprocess.run([sys.executable, str(ROOT / 'a2ui/build_contract.py'), *(['--check'] if args.check else [])], check=True)
     if not (ROOT / 'workbench/map/node_modules/esbuild').exists():
         raise SystemExit('Install the pinned offline map build dependencies: npm ci --prefix commerce/workbench/map')
     subprocess.run(['node', str(ROOT / 'workbench/map/build.mjs'), *(['--check'] if args.check else [])], check=True)

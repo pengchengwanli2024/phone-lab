@@ -9,7 +9,7 @@
     images.set(key,url);imageBytes+=url.length;
     while(images.size>12||imageBytes>16*1024*1024){const first=images.keys().next().value;imageBytes-=images.get(first).length;images.delete(first)}
   }
-  const kinds=new Set(['Evidence','QuoteComparison','DeliveryReview','ListingReview','SkillReadiness','CostSummary','FieldDiff','Questions','ProposalReview','Receipt']);
+  const kinds=new Set(['Evidence','QuoteComparison','DeliveryReview','ListingReview','CostSummary','FieldDiff','Questions','ProposalReview','Receipt']);
   const labels={HOLD:'待补资料',BLOCKED:'受阻',PASS:'检查通过',FAIL:'检查不符',READY_FOR_SELECTION:'可审阅选择',EXPIRED:'已过期',needs_inputs:'待补资料',needs_mode:'待选模式',blocked:'受阻',source_unavailable:'来源不可用',draft_inputs_ready:'草稿输入齐备',local_check_available:'可请求本机检查',stale:'来源已变化',ready_for_local_review:'待本地审阅',local_review_recorded:'已记录本地审阅',review_expired_or_superseded:'审阅已过期或被替代',rejected:'已退回'};
   function render(surface,options={}){
     const ui=options.ui||window.CommerceUI;
@@ -49,11 +49,6 @@
           }
         }else body+=`<p class="muted">${surface.provisional?'生成预览，尚未开放操作。':'图片内容请在准确保存方案的完整审阅页核对。'}</p>`;
         body+=`<small class="muted">${esc([target.platform,target.store_ref,target.market].filter(Boolean).join(' / '))} · 修订 ${esc(value(d.revision))}${d.stale?' · 来源已变化':''}。本卡片不批准或发布商品。</small>`;
-      }else if(c.component==='SkillReadiness'){
-        const fields={facts_with_source:'带来源的产品事实','scope.marketplace':'目标平台','scope.market':'目标市场',input:'技能输入',mode_id:'执行模式',references:'参考资料'};
-        body=pairs([['state','当前条件',labels[d.state]||d.state],['source_intact','来源完整性',d.source_intact===true?'匹配':'待核对'],['account_entitlement','账号权限','未验证'],['offline_check','本机检查',d.offline_check?.can_request?'可明确请求检查':'条件未齐备'],['model_runtime','模型运行条件',d.model_draft?.runtime_status==='not_checked'?'未核对':'以原技能检查为准'],['authorization','外部执行授权',d.external_execution?.authorized===true?'以宿主逐项校验为准':'未授权']], 'skill:')+list([...(d.missing_fields||[]).map(k=>fields[k]||k),...(d.issues||[])]);
-        if(d.external_prerequisites?.length)body+='<h4>外部前置条件</h4>'+list(d.external_prerequisites);
-        body+='<p class="muted">输入齐备与可执行分开核对；未请求模型、外部工具或付费任务。</p>';
       }else if(c.component==='CostSummary'){
         const v=d.calculation||d;
         const names=d.cost_field_labels||{},rate=typeof v.contribution_rate==='number'?String(Math.round(v.contribution_rate*10000)/100)+'%':null;

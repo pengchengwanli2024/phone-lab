@@ -22,10 +22,6 @@ test('cost summary presents business amounts and rates without internal runtime 
   const w=runtime(),html=w.CommerceGenerativeUI.render({schema:'commerce-generative-surface-v1',catalog_version:1,components:[{id:'cost',component:'CostSummary',label:'测算',data:{calculation:{status:'CALCULATED',contribution:38,contribution_rate:.38,total_cost:62,price:100,currency:'CNY',data_source:'caller_input',marketplace_writes:false,model:'explicit_unit_contribution'}}}]},{ui:w.CommerceUI}).html;
   assert.match(html,/38%/);assert.doesNotMatch(html,/caller_input|marketplace_writes|explicit_unit_contribution/);
 });
-test('skill conditions retain external prerequisites and distinguish runtime from authorization',()=>{
-  const w=runtime(),html=w.CommerceGenerativeUI.render({schema:'commerce-generative-surface-v1',catalog_version:1,components:[{id:'skill',component:'SkillReadiness',label:'技能条件',data:{state:'needs_inputs',source_intact:true,missing_fields:['facts_with_source'],external_prerequisites:['需要店铺授权与目标站点权限'],model_draft:{runtime_status:'not_checked'},offline_check:{can_request:false},external_execution:{authorized:false}}}]},{ui:w.CommerceUI}).html;
-  assert.match(html,/需要店铺授权与目标站点权限/);assert.match(html,/带来源的产品事实/);assert.match(html,/未核对/);assert.match(html,/未授权/);
-});
 test('delivery status and missing checks use business labels and preserve the source state',()=>{
   const w=runtime(),data={delivery_review:{status:'stale',professional_gate:'BLOCKED',pending_checks:['facts','translation','media_rights','platform_rules']}};
   const html=w.CommerceGenerativeUI.render({schema:'commerce-generative-surface-v1',catalog_version:1,components:[{id:'delivery',component:'DeliveryReview',label:'交付',data}]},{ui:w.CommerceUI}).html;

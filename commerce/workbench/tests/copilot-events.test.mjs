@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
-import {EventType} from '@ag-ui/client';
 import {randomUUID} from 'node:crypto';
+const EventType={RUN_STARTED:'RUN_STARTED',STATE_SNAPSHOT:'STATE_SNAPSHOT',MESSAGES_SNAPSHOT:'MESSAGES_SNAPSHOT',TEXT_MESSAGE_START:'TEXT_MESSAGE_START',TEXT_MESSAGE_CONTENT:'TEXT_MESSAGE_CONTENT',TEXT_MESSAGE_END:'TEXT_MESSAGE_END',RUN_FINISHED:'RUN_FINISHED',RUN_ERROR:'RUN_ERROR'};
 
 const source=await readFile('../web/copilot-events.js','utf8').catch(error=>{if(error.code==='ENOENT')return '';throw error;});
 const composer=await readFile('../web/copilot-ui.js','utf8');

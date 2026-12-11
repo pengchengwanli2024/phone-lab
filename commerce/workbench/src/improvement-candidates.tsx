@@ -20,8 +20,8 @@ export function ImprovementCandidates() {
       <p className="adoption-scope">{candidateSummary(data)}。这里只统计真实运行本机记录的失败，不含经营结果；候选不会自动应用，也不会自动创建任务。</p>
       {handlingText(data)?<p className="adoption-scope">{handlingText(data)}</p>:null}
       {data.candidates.length?<ul className="adoption-list">{data.candidates.map(item=><li className="adoption-item" key={item.id}>
-        <div className="adoption-actions"><Badge>{domainName(item.domain)}</Badge><Badge tone="warning">{item.count} 次</Badge><Badge tone="blue">{fixName(item.fix_first)}</Badge>{item.engineering_feature?<Badge tone="green">已有工程配方</Badge>:null}</div>
-        <p>{item.hint}</p><p className="adoption-scope">原因码 {item.error}{item.engineering_feature?' · 工程配方 '+item.engineering_feature:''}</p>
+        <div className="adoption-actions"><Badge>{domainName(item.domain)}</Badge><Badge tone="warning">{item.count} 次</Badge><Badge tone="blue">{fixName(item.fix_first)}</Badge></div>
+        <p>{item.hint}</p><p className="adoption-scope">原因码 {item.error}</p>
       </li>)}</ul>:null}
     </>}
   </Panel>;

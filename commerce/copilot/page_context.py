@@ -12,7 +12,7 @@ PAGES = {
  'intelligence':('intelligence','全球情报'),'research':('research','研究资料'),'pilots':('pilots','商品候选'),'creative':('creative','创意工作室'),
  'agent':('agent','执行记录'),'tasks':('tasks','任务记录'),'organization':('organization','岗位交接'),'exposure':('exposure','经营关联'),
  'platforms':('platforms','平台数据'),'live':('live','Ozon 经营'),'alerts':('alerts','经营提醒'),'support':('support','客服'),
- 'insights':('insights','选品与评论'),'decisions':('insights','经营决策检查'),'skills':('skills','技能'),'assistant-team':('connections','智能体团队'),'operating-control':('connections','自动经营'),'connections':('connections','接入与知识'),'phones':('intelligence','手机墙')}
+ 'insights':('insights','选品与评论'),'decisions':('insights','经营决策检查'),'skills':('skills','技能'),'operating-control':('connections','自动经营'),'connections':('connections','接入与知识'),'phones':('intelligence','手机墙')}
 SECTIONS={'evidence':'证据与选品','social':'社交观察','overview':'概览','research':'市场研究','media':'图片与视频','tasks':'任务记录','sales-trend':'销售趋势','inventory-statistics':'库存统计','order-status':'发货单状态','platform-sales':'平台销售构成',
  'order-detail':'订单详情','product-detail':'商品详情','cost':'成本测算','stock':'补货测算','plan':'工作计划','content':'商品内容',
  'creative':'图片与视频','review':'资料核对','sources':'资料来源','delivery':'交付核对','details':'详情','list':'列表','map':'地图'}
@@ -129,11 +129,6 @@ def read_page(service, scope, page):
                 args={k:display[k]for k in ('source','category','country','hours','scope','view')if k in display}
                 data=service.invoke('commerce_intel_search',{**args,'query':display.get('query','')[:100],'limit':'20'},'local');result['data']=project('commerce_intel_search',data)
             actual={'intel':data.get('record_sha256'),'article':result['data'].get('article',{}).get('content_sha256')}if entity.get('kind')=='intel'else{}
-        elif route=='assistant-team':
-            catalog=service.assistant_team.catalog()
-            data={'profiles':[{k:p[k]for k in ('id','name','role_id','enabled','revision')}for p in catalog['profiles']],
-                  'channels':[{k:c[k]for k in ('id','name','member_ids','revision')}for c in catalog['channels']]}
-            result['data']=data;actual={}
         elif route=='operating-control':
             data=service.operating_control.get(bool(scope.get('demo')))
             result['data']={k:data[k]for k in ('scope','budget','mobile','autonomy','tasks','decisions','configuration_revision')};actual={}
@@ -146,10 +141,10 @@ def read_page(service, scope, page):
             rows=[r for r in rows if query in (r['id']+' '+str(r.get('input',{}).get('title',''))).lower()and(status=='all'or status==r['status']or status=='active'and r['status']in ('queued','running','cancelling')or status=='attention'and r['status']in ('blocked','failed','interrupted','unknown','needs_input','awaiting_input','awaiting_review','review','partial'))]
             result['data']={'tasks':[{'id':r['id'],'status':r['status'],'title':r.get('input',{}).get('title','')}for r in rows[:20]],'total':len(rows)};actual={}
         elif route=='skills':
-            if entity.get('kind')=='skill':
-                data=service.invoke('commerce_skills_get',{'skill_id':entity['id']},'local');result['data']=projection('commerce_skills_get',data)
-            else:
-                data=service.invoke('commerce_skills_search',{'query':value.get('filters',{}).get('query','')[:100],'limit':5},'local');result['data']=projection('commerce_skills_search',data)
+            data=service.invoke('commerce_extension_list',{},'local')
+            query=value.get('filters',{}).get('query','').lower()
+            rows=[r for r in data.get('items',[]) if (not entity.get('id') or r['id']==entity['id']) and query in (r['id']+' '+str(r.get('name',''))).lower()]
+            result['data']={'items':[{'id':r['id'],'name':r['name'],'kind':r['kind'],'enabled':r['enabled'],'test_status':r['test_status']} for r in rows[:20]],'total':len(rows)}
             actual={}
         elif route in ('connections','platforms','live'):
             data=service.invoke('commerce_live_status',{},'local');result['data']={k:data[k]for k in ('configured','orders','stock','sales','stock_basis','orders_scope_confirmed')if k in data};actual={}

@@ -4,8 +4,8 @@ Counts error codes already recorded by model requests, extension runs, market
 research, Ozon reads and operating-loop work in a time window. A code that
 repeats becomes a candidate with the kind of fix to try first: a deterministic
 check or API before a skill or prompt change, and never a new role first.
-Nothing is created, applied, retried or sent to a model here; turning a
-candidate into an engineering work order stays an explicit operator step.
+Nothing is created, applied, retried or sent to a model here; acting on a
+candidate remains an explicit manual operator step.
 """
 import json
 import re
@@ -29,13 +29,6 @@ FIX = (
 def definitions(schema, string):
     return [('commerce_operating_retrospect_get', '只读统计各经营环节重复出现的失败并给出改进候选与优先修复方向；不创建任务、不调用模型、不自动应用',
              schema({'window_days': {'type': 'integer', 'enum': list(WINDOW_DAYS)}}))]
-
-
-# Which registered engineering recipe may work on one exact failure. The bounded
-# executor snapshots at most 64 KB, so a failure is listed only after its logic has
-# been split into a module small enough to load together with its tests.
-FEATURES = {'store_read:ozon_rate_limited': 'ozon-read-backoff',
-            'model_request:agent_provider_outcome_unknown': 'model-attempt-outcome'}
 
 
 def classify(code):
@@ -109,14 +102,9 @@ class OperatingRetrospect:
                 continue  # a single failure is an incident, not a pattern
             kind, hint = classify(code)
             candidates.append({'id': domain + ':' + code, 'domain': domain, 'error': code, 'count': entry['count'],
-                               'last_at': entry['last_at'], 'fix_first': kind, 'hint': hint, 'status': 'candidate',
-                               'engineering_feature': FEATURES.get(domain + ':' + code)})
+                               'last_at': entry['last_at'], 'fix_first': kind, 'hint': hint, 'status': 'candidate'})
         candidates.sort(key=lambda c: (-c['count'], c['id']))
         return {'schema': 'commerce-operating-retrospect-v1', 'window_days': window_days, 'candidates': candidates[:20],
                 'single_incidents': sum(1 for e in counts.values() if e['count'] == 1), 'uncoded_failures': uncoded,
                 'priority': 'deterministic_check_or_api_before_skill_or_new_role',
-                'engineering': {'covered_candidates': sorted(c['id'] for c in candidates if c['engineering_feature']),
-                                'automatic_work_orders': False,
-                                'uncovered_domains': sorted({c['domain'] for c in candidates if not c['engineering_feature']}),
-                                'reason': 'recipe_exists_only_where_logic_fits_the_bounded_snapshot'},
                 'automatically_applied': False, 'new_tasks_created': 0, 'model_calls': 0}

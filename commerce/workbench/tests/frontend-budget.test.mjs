@@ -22,7 +22,6 @@ test('the executable workbench stays within its payload budget',()=>{
   // 1490 KiB when the budget was set; ~5% headroom so a normal feature does not trip it.
   assert.ok(bundle.length/1024<=1560,kib(bundle.length)+' KiB executable bundle exceeds 1560 KiB');
   assert.ok(!/maplibre|katex/i.test(bundle),'the business artifact carries no map or math renderer');
-  assert.equal(bundle.match(/zod.fv4.fv4.[a-z]*locales/g),null,'only the English zod locale is bundled');
 });
 
 test('the inline documents are the payload we measured, not more',()=>{

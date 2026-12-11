@@ -39,7 +39,6 @@ class GenerativeUI(unittest.TestCase):
         self.assertEqual(check(context,'commerce_listing_get',args,set()),('commerce_listing_get',args))
         with self.assertRaises(ValueError):check(context,'commerce_listing_get',{**args,'store_ref':'store-b'},set())
         with self.assertRaises(ValueError):check({**context,'store_id':'all'},'commerce_listing_get',args,set())
-        with self.assertRaises(ValueError):check(context,'commerce_skills_readiness',{'skill_id':'sealeap-unseen'},set())
 
     def test_partial_json_only_exposes_answer_and_complete_validated_selections(self):
         from generative.streaming import Preview

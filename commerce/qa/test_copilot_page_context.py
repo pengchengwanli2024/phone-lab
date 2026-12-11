@@ -15,20 +15,6 @@ class PageContext(unittest.TestCase):
 
     def tearDown(self):self.app.agent_runtime.stop();self.temp.cleanup()
 
-    def test_team_page_exposes_only_current_configuration_summary(self):
-        from copilot.page_context import read_page,validate_page_context
-        p=self.app.assistant_team.profile_save({'name':'本机顾问','role_id':'conductor','instructions':'仅作本机配置说明。','model_ids':[],'enabled':False})
-        self.app.assistant_team.channel_save({'name':'本机频道','instructions':'不执行工作。','context':{'module':'overview','demo':True},'member_ids':[p['id']]})
-        result=read_page(self.app,{'module':'connections','demo':False},{'page':'assistant-team','demo':False})
-        self.assertEqual(result['label'],'智能体团队')
-        self.assertEqual(result['source_status'],'read')
-        self.assertEqual(result['data']['profiles'][0]['name'],'本机顾问')
-        self.assertNotIn('instructions',result['data']['profiles'][0])
-        self.assertNotIn('context',result['data']['channels'][0])
-        self.assertFalse(result['external_execution_allowed'])
-        with self.assertRaisesRegex(ValueError,'copilot_page_scope_changed'):
-            validate_page_context({'page':'assistant-team','demo':False},{'module':'overview','demo':False})
-
     def test_current_page_is_frozen_with_question_and_reaches_the_model(self):
         page={'page':'overview','section':'sales-trend','demo':True,'filters':{'platform':'all','market':'all','store_id':'all'}}
         args=dict(thread_id=self.thread['id'],message='这个为什么下降了？',context_sha256=self.thread['context_sha256'],idempotency_key='page-send',page_context=page)

@@ -18,13 +18,11 @@ from service import Commerce
 from phone_bridge import PhoneBridge
 from phone_fleet import PhoneFleet
 from phone_scrcpy import ScrcpyBridge
-from protocols.a2a import agent_card, dispatch as a2a_dispatch
 from platform_connections.setup import page as platform_setup_page
 from workspace_page import page as product_workspace_page
 from react_page import page as react_workspace_page, payloads as workspace_payloads
 from model_providers.setup import page as model_setup_page
 from capability_setup import page as capability_setup_page
-from mobile_app import page as mobile_page, offline_page as mobile_offline_page, manifest as mobile_manifest, service_worker as mobile_service_worker, icon as mobile_icon
 
 
 def page():
@@ -68,35 +66,16 @@ class Handler(BaseHTTPRequestHandler):
         try:cookie.load(self.headers.get('Cookie',''))
         except Exception:return False
         return 'commerce_session'in cookie and hmac.compare_digest(cookie['commerce_session'].value,self.secret)
-    def cookie_value(self,name):
-        cookie=SimpleCookie()
-        try:cookie.load(self.headers.get('Cookie',''))
-        except Exception:return ''
-        return cookie[name].value if name in cookie else ''
-    def device_token(self):
-        return self.cookie_value('commerce_device_session')
+    def route_allowed(self,path):
+        plugins=getattr(self.service,'optional_plugins',None)
+        return True if plugins is None else plugins.route_allowed(path)
     def do_GET(self):
         if not self.trusted():return self.answer(403,{'error':'untrusted_origin'})
         parsed=urlparse(self.path)
-        if parsed.path=='/mobile/offline.html':
-            return self.answer(200,mobile_offline_page(),'text/html; charset=utf-8',{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
-        if parsed.path in ('/mobile','/mobile/','/mobile/manifest.webmanifest','/mobile/sw.js','/mobile/icon.svg'):
-            if not self.authenticated() and not self.device_token():return self.answer(401,{'error':'authentication_required'})
-            common={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
-            if parsed.path in ('/mobile','/mobile/'):
-                return self.answer(200,mobile_page(),'text/html; charset=utf-8',{**common,'Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
-            if parsed.path=='/mobile/manifest.webmanifest':return self.answer(200,mobile_manifest(),'application/manifest+json; charset=utf-8',common)
-            if parsed.path=='/mobile/sw.js':return self.answer(200,mobile_service_worker(),'text/javascript; charset=utf-8',common)
-            return self.answer(200,mobile_icon(),'image/svg+xml; charset=utf-8',common)
-        if parsed.path=='/v1/mobile/session':
-            try:return self.answer(200,self.service.device_access.session(self.device_token()))
-            except ValueError as error:return self.answer(401,{'error':str(error)})
-        if parsed.path=='/v1/mobile/data':
-            try:return self.answer(200,self.service.device_access.data(self.device_token()))
-            except ValueError as error:return self.answer(401,{'error':str(error)})
         if parsed.path in ('/setup','/open','/platform-setup','/model-setup','/capability-setup','/phones') and 'ticket' in parse_qs(parsed.query):
             ticket=parse_qs(parsed.query).get('ticket',[''])[0]
             if not self.service.live.consume_ticket(ticket):return self.answer(401,{'error':'setup_ticket_expired'})
+            if not self.route_allowed(parsed.path):return self.answer(403,{'error':'optional_plugin_disabled'})
             destination=parsed.path if parsed.path in ('/setup','/platform-setup','/model-setup','/capability-setup','/phones') else '/'
             provider=parse_qs(parsed.query).get('platform',[''])[0]
             if parsed.path=='/platform-setup' and provider in {p['id']for p in self.service.platforms.catalog()['providers']}:destination+='?platform='+provider
@@ -106,6 +85,7 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(value,self.secret):return self.answer(401,{'error':'authentication_required'})
             return self.answer(303,'',headers={'Location':'/','Set-Cookie':'commerce_session='+self.secret+'; HttpOnly; SameSite=Strict; Path=/'})
         if not self.authenticated():return self.answer(401,{'error':'authentication_required'})
+        if not self.route_allowed(parsed.path):return self.answer(403,{'error':'optional_plugin_disabled'})
         if parsed.path.startswith('/workspace/document/'):
             # Fetched on demand by the browser page; the Harness iframe has no origin and keeps them inline.
             identifier=parsed.path[len('/workspace/document/'):]
@@ -119,7 +99,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             for key,value in {'Content-Type':'text/plain; charset=utf-8','Content-Length':str(len(payload)),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Vary':'Accept-Encoding',**headers,**({'Connection':'close'}if self.close_connection else{})}.items():self.send_header(key,value)
             self.end_headers();self.wfile.write(payload);return
-        if parsed.path=='/.well-known/agent-card.json':return self.answer(200,agent_card(f'http://127.0.0.1:{PORT}'))
         if parsed.path=='/v1/health':return self.answer(200,{'service':'commerce-backend','version':'0.1.0','status':'ready'})
         if parsed.path in ('/','/workspace','/workspace/embedded','/phones'):
             embedded=parsed.path=='/workspace/embedded'
@@ -282,24 +261,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.trusted():return self.answer(403,{'error':'untrusted_origin'})
         route=urlparse(self.path).path
-        if route=='/v1/mobile/pair':
-            if self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.answer(415,{'error':'json_required'})
-            try:
-                size=int(self.headers.get('Content-Length','0'))
-                if not 0<size<=8192:return self.answer(413,{'error':'request_too_large'})
-                data=json.loads(self.rfile.read(size))
-                if type(data) is not dict:raise ValueError('invalid_request')
-                result=self.service.device_access.pair(data.get('code'),data.get('label','当前 PWA'))
-                token=result.pop('token')
-                return self.answer(200,{**result,'token_removed':True},headers={'Set-Cookie':'commerce_device_session='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000'})
-            except ValueError as error:return self.answer(400,{'error':str(error)})
-            except (TypeError,json.JSONDecodeError):return self.answer(400,{'error':'invalid_request'})
-        if route=='/v1/mobile/logout':
-            return self.answer(200,{'status':'local_device_cookie_cleared'},headers={'Set-Cookie':'commerce_device_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'})
         if not self.authenticated():return self.answer(401,{'error':'authentication_required'})
+        if not self.route_allowed(route):return self.answer(403,{'error':'optional_plugin_disabled'})
         if route=='/v1/host-worker' and not hmac.compare_digest(self.headers.get('Authorization',''),'Bearer '+self.secret):
             return self.answer(401,{'error':'native_worker_bearer_required'})
-        allowed={'/a2a','/v1/invoke','/v1/connections/save','/v1/connections/sync','/v1/connections/test-feishu','/v1/connections/ticket','/v1/platforms/configure','/v1/models/configure','/v1/models/test','/v1/models/enabled','/v1/models/accounts','/v1/models/login','/phone/control','/phone/input','/phone/settings','/phone/fleet/control','/phone/fleet/input'}
+        allowed={'/v1/invoke','/v1/connections/save','/v1/connections/sync','/v1/connections/test-feishu','/v1/connections/ticket','/v1/platforms/configure','/v1/models/configure','/v1/models/test','/v1/models/enabled','/v1/models/accounts','/v1/models/login','/phone/control','/phone/input','/phone/settings','/phone/fleet/control','/phone/fleet/input'}
         allowed.update(('/v1/host-worker','/v1/media/providers/configure','/v1/media/plugins/configure','/v1/extensions/credentials'))
         allowed.add('/v1/connections/activate')
         if route not in allowed:return self.answer(404,{'error':'not_found'})
@@ -314,7 +280,6 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data,dict):return self.answer(400,{'error':'invalid_request'})
             if route=='/v1/invoke' and size>131072 and data.get('tool') not in ('commerce_shipping_rates_preview','commerce_shipping_rates_import','commerce_shipping_input_preview','commerce_shipping_plan_create','commerce_shipping_compare'):
                 return self.answer(413,{'error':'request_too_large'})
-            if route=='/a2a':return self.answer(200,a2a_dispatch(self.service,data))
             if route=='/v1/invoke':result=with_workspace_link(data['tool'],self.service.invoke(data['tool'],data.get('arguments',{}),data.get('client','local')),PORT)
             elif route=='/v1/host-worker':result=self.service.host_execution.broker(data.get('operation'),data.get('arguments'))
             elif route=='/v1/connections/save':result=self.service.ozon_accounts.configure(data)
@@ -373,6 +338,7 @@ if __name__=='__main__':
     signal.signal(signal.SIGTERM,shutdown_signal)
     try:server.serve_forever()
     finally:
+        Handler.service.feishu_longconn.stop()
         Handler.service.live.stop()
         Handler.service.operations.stop()
         Handler.service.ozon_search_terms.close()

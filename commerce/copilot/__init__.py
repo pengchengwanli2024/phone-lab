@@ -47,7 +47,6 @@ class Copilot:
             db.execute('CREATE TABLE IF NOT EXISTS copilot_threads(id TEXT PRIMARY KEY,idem TEXT UNIQUE,request TEXT,title TEXT,context TEXT,context_sha TEXT,revision INTEGER,created REAL,updated REAL,approving TEXT)')
             db.execute('CREATE TABLE IF NOT EXISTS copilot_turns(id TEXT PRIMARY KEY,thread_id TEXT,idem TEXT,request TEXT,question TEXT,run_id TEXT UNIQUE,context_sha TEXT,revision INTEGER,created REAL,UNIQUE(thread_id,idem))')
             db.execute('CREATE INDEX IF NOT EXISTS copilot_thread_turns ON copilot_turns(thread_id)')
-            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS copilot_a2a_message ON copilot_turns(idem) WHERE idem LIKE 'a2a:%'")
         from .followups import CopilotFollowups
         from .materials import CopilotMaterials
         self.followups=CopilotFollowups(self)
@@ -87,7 +86,7 @@ class Copilot:
     def catalog(self):
         from generative.catalog import CATALOG
         import copy
-        return {**copy.deepcopy(CATALOG),'cost_catalog_tool':'commerce_a2ui_status',
+        return {**copy.deepcopy(CATALOG),
                 'renderers':{'browser':'shared_controlled_views','harness_iframe':'same_shared_assets',
                              'stdio_hosts':'structured_data_and_existing_workspace_fallback'},
                 'stream_capabilities':{'compatible':'SSE_when_supported; ignored_stream_returns_final_only',
@@ -147,8 +146,6 @@ class Copilot:
     def _get(self,thread_id,before=None,include_turn=None):
         with self.core.db() as db:
             thread=self._thread(db,thread_id)
-            if getattr(self.service,'assistant_team',None):
-                thread['assistant_team']=self.service.assistant_team.binding_for_thread(db,thread_id)
             thread['model_selection']=self.service.models.selection(db,thread_id)
             boundary='';values=[thread_id]
             if before is not None or include_turn is not None:
@@ -178,8 +175,6 @@ class Copilot:
         from .methods import method_for
         thread['method']=method_for(thread['context'])
         thread['memory']={'model_history_max_turns':6,'model_history_max_bytes':32000,'full_history':'persistent_paginated'}
-        from protocols.a2ui import surface
-        thread['surfaces']=surface(thread['latest_run'],thread['context']) if thread['latest_run'] else []
         from generative.catalog import present
         for run in [turn['run'] for turn in thread['turns']]+([thread['latest_run']] if thread['latest_run'] else []):
             run['presentation']=present(run)
@@ -216,9 +211,6 @@ class Copilot:
         request=canonical({'message':message.strip(),'context_sha256':context_sha256,**({'expected_model_sha256':expected_model_sha256} if expected_model_sha256 is not None else {}),**({'execution_hosts':execution_hosts} if execution_hosts is not None else {}),**({'page_context':page_context} if page_context is not None else {}),**({'material_ids':material_ids} if material_ids else {}),**({'capability_ids':capability_ids,'expected_capability_sha256':expected_capability_sha256} if capability_ids is not None else {})})
         with LOCK,self.core.atomic(reuse=True) as db:
             thread=self._thread(db,thread_id)
-            if idempotency_key.startswith('a2a:'):
-                owner=db.execute('SELECT thread_id FROM copilot_turns WHERE idem=?',(idempotency_key,)).fetchone()
-                if owner and owner[0]!=thread_id:raise ValueError('idempotency_conflict')
             old=db.execute('SELECT request,id FROM copilot_turns WHERE thread_id=? AND idem=?',(thread_id,idempotency_key)).fetchone()
             if old:
                 if old[0]!=request:raise ValueError('idempotency_conflict')
@@ -248,13 +240,7 @@ class Copilot:
                     original=json.loads(db.execute('SELECT payload FROM agent_runs WHERE id=?',(parent,)).fetchone()[0])['model_route']
                     if not self.service.host_execution.same_model(selected_model,original):
                         raise ValueError('host_plan_model_conflict')
-                team=getattr(self.service,'assistant_team',None)
-                assistant_binding=team.binding_for_send(db,thread_id) if team else None
-                run=self.runtime._create(question=message.strip(),role=assistant_binding['profile']['role_id'] if assistant_binding else 'conductor',topic=topic,parameters=parameters,parent_id=parent,idempotency_key='copilot:'+ident,_db=db,_conversation=history,_model_route=selected_model,_materials=materials if materials['items'] else None)
-                if assistant_binding:
-                    payload=json.loads(db.execute('SELECT payload FROM agent_runs WHERE id=?',(run['id'],)).fetchone()[0])
-                    payload['assistant_team']=assistant_binding
-                    db.execute('UPDATE agent_runs SET payload=? WHERE id=?',(canonical(payload),run['id']))
+                run=self.runtime._create(question=message.strip(),role='conductor',topic=topic,parameters=parameters,parent_id=parent,idempotency_key='copilot:'+ident,_db=db,_conversation=history,_model_route=selected_model,_materials=materials if materials['items'] else None)
                 if capability_selection is not None:
                     payload=json.loads(db.execute('SELECT payload FROM agent_runs WHERE id=?',(run['id'],)).fetchone()[0])
                     payload['capability_selection']=capability_selection

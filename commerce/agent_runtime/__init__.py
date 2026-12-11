@@ -278,7 +278,7 @@ class AgentRuntime:
             raise ValueError('agent_memory_scope_changed')
         check_history_refs(self.service,context,payload.get('project_memory_history',[]))
         for observation in observations:
-            if observation['tool'] in ('commerce_listing_get','commerce_skills_readiness'):
+            if observation['tool']=='commerce_listing_get':
                 from generative.reads import revalidate as revalidate_ui
                 revalidate_ui(self.service,observation)
             if observation['tool']=='commerce_project_memory_search':revalidate(self.service,context,observation['data'])
@@ -360,8 +360,6 @@ class AgentRuntime:
                 from public_web import time_window
                 from conversation_policy import clock_fields
                 moment=time.time();context['current_time']={**time_window('today',moment),**clock_fields(moment)}
-                if payload.get('assistant_team'):
-                    context['assistant_team']=self.service.assistant_team.prompt_context(payload['assistant_team'])
                 if payload.get('capability_selection') is not None:
                     choice=payload['capability_selection']
                     self.service.copilot.capabilities.freeze(payload['parameters']['context'],choice['capability_ids'],choice['selection_sha256'])
@@ -435,7 +433,7 @@ class AgentRuntime:
                     else:raw=self.service.invoke(name,args,'local')
                     data=project(name,raw)
                     if len(canonical(data))>16000:raise ValueError('agent_tool_result_too_large')
-                    if name in ('commerce_intel_search','commerce_skills_search'):seen.update(r['id'] for r in data['items'])
+                    if name=='commerce_intel_search':seen.update(r['id'] for r in data['items'])
                     seen.update(result_urls(data))
                     observation={'id':'R'+str(calls_used),'tool':name,'data':data,'sha256':sha(data),'observed_at':time.time()}
                     observations.append(observation)

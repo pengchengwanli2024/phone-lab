@@ -25,11 +25,30 @@ import type {OrderSupportRequest,PreparedOrderSupport} from './order-support';
 import { WorkflowCanvas } from './workflow-canvas';
 import { LayeredMemory } from './layered-memory';
 import { AssistantToolDiscovery } from './assistant-tool-discovery';
-import { AssistantTeam } from './assistant-team';
 import { OperatingControl } from './operating-control';
 import { PipelineBoard } from './pipeline-board';
 import { DecisionChecks } from './decision-checks';
 import { OzonWizard } from './ozon-wizard';
+import { AgentPage } from './agent-page';
+import { OrganizationPage } from './organization-page';
+import { BusinessDraftsPage } from './business-drafts-page';
+import { ConnectionsPage } from './connections-page';
+import { AlertsPage } from './alerts-page';
+import { PlatformsPage } from './platforms-page';
+import { LivePage } from './live-page';
+import { OrdersPage } from './orders-page';
+import { ProductsPage } from './products-page';
+import { RestockPage } from './restock-page';
+import { SkillsPage } from './skills-page';
+import {
+  OPTIONAL_ROUTE_PLUGIN,
+  defaultPluginState,
+  parsePluginState,
+  disabledPluginForRoute,
+  DisabledPluginView,
+  type OptionalPluginState,
+  type OptionalPluginsResponse,
+} from './optional-plugins';
 import { Button, Dialog, Empty, ErrorNotice, Icon } from './ui';
 import type { BusinessContext, PageContext, Theme, Thread } from './types';
 import { navigation, labels, destinationFor, businessModule, initialDestination, conversationDestination } from './navigation';
@@ -44,9 +63,9 @@ import './style.css';
 import '../../ui/workspace.css';
 import './workspace-shell.css';
 
-const migrated = ['pipeline','decisions','listing','ozon-wizard','store-ops','overview', 'workspace', 'operations', 'tasks', 'pilots', 'models', 'routing', 'order-imports', 'finance', 'deliveries', 'usage', 'acceptance', 'release', 'backup', 'team-access', 'workflow', 'memory', 'phones', 'assistant-team','operating-control','tools'];
+const migrated = ['pipeline','decisions','listing','ozon-wizard','store-ops','overview', 'workspace', 'operations', 'tasks', 'pilots', 'research', 'models', 'routing', 'order-imports', 'finance', 'deliveries', 'usage', 'acceptance', 'release', 'backup', 'team-access', 'workflow', 'memory', 'phones', 'operating-control','tools','agent','organization','insights','support','connections','alerts','platforms','live','orders','products','restock','skills'];
 const params = new URL(location.href).searchParams;
-const systemPages=['acceptance','release','backup','team-access'];
+const systemPages=['acceptance','release','backup','team-access','research'];
 const initial = initialDestination(params, location.hash);
 function readListingTarget(p:URLSearchParams):ListingTarget|null {return p.get('tab')==='listing'&&p.get('case_id')&&p.has('listing_platform')?{case_id:p.get('case_id')!,platform:p.get('listing_platform')!,store_ref:p.get('listing_store')||'',market:p.get('listing_market')||''}:null;}
 function readListingAction(p:URLSearchParams):{target:ListingTarget;id:string}|null {const target=readListingTarget(p),id=p.get('image_action_id')||'';return target&&p.has('image_action_id')?{target,id:id||'invalid'}:null;}
@@ -88,7 +107,6 @@ function Workspace() {
   const [tab, setTab] = useState(labels[initial.replace('old:', '')] ? initial : 'overview');
   const [caseId, setCaseId] = useState(params.get('case_id') || ''), [demo, setDemo] = useState(() => initialDataMode(params));
   const [costCaseId,setCostCaseId] = useState(params.get('tab')==='operations' ? params.get('case_id')||'' : '');
-  const [costSurfaceId,setCostSurfaceId] = useState(params.get('surface') || '');
   const [storeScope,setStoreScope]=useState(params.get('store_scope')||'all');
   const [orderRequest,setOrderRequest]=useState<OrderSupportRequest|null>(null);
   const pendingOrder=useRef<{id:string;resolve:()=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}|null>(null);
@@ -120,7 +138,10 @@ function Workspace() {
   const [objectSearchError,setObjectSearchError]=useState('');
   const objectSearchRevision=useRef(0);
   const [workflowCase, setWorkflowCase] = useState(params.get('case_id') || '');
-  const [legacyTab, setLegacyTab] = useState(!migrated.includes(tab) ? tab.replace('old:', '') : 'platforms');
+  const [liveStockKey, setLiveStockKey] = useState('');
+  const [pluginState, setPluginState] = useState<OptionalPluginState>(() => defaultPluginState());
+  const [pluginsResolved, setPluginsResolved] = useState(false);
+  const [legacyTab, setLegacyTab] = useState(!migrated.includes(tab) ? tab.replace('old:', '') : 'creative');
   const [legacyStarted, setLegacyStarted] = useState(!migrated.includes(tab));
   const headingRef = useRef<HTMLDivElement>(null), themeRevision = useRef(0);
   const activeTab = tab.replace('old:', ''), legacy = !migrated.includes(tab);
@@ -157,21 +178,21 @@ function Workspace() {
     threadRequest.current++; setRequestedThreadId(''); setResearchTaskId('');
     if (next === 'workspace') {setProductTab(undefined);if(id===undefined)id=productSelection.current;}
     if(next==='workspace'){setProductCaseId(id||'');setProductResearchTask(selectedResearch);}
-    if (next==='operations') {if(id===undefined)id='';setCostCaseId(id);if(id)setCostSurfaceId('');}
+    if (next==='operations') {if(id===undefined)id='';setCostCaseId(id);}
     if(next==='listing'){setListingTarget(null);if(id===undefined)id=productSelection.current;setListingCaseId(id||'');}
     if (next==='workflow') {if(id===undefined)id=productSelection.current||workflowCase;setWorkflowCase(id||'');}
     if(id===undefined)id='';
     setVisited(previous => new Set([...previous,next])); setTab(next); setMobileView('page'); if (id !== undefined) setCaseId(id);
     if (!migrated.includes(next)) { setLegacyTab(next.replace('old:', '')); setLegacyStarted(true); }
     // Opaque iframe documents may not change their URL. The host owns its route.
-    if (window.parent === window) { const url = new URL(location.href);writeCreativeIntent(url,null);url.searchParams.delete('cost_return'); url.searchParams.set('tab', next); if(next==='operations'&&!id&&costSurfaceId)url.searchParams.set('surface',costSurfaceId);else url.searchParams.delete('surface'); for(const key of ['listing_platform','listing_store','listing_market','image_action_id'])url.searchParams.delete(key); url.searchParams.delete('research_task_id'); if(next==='workspace'&&selectedResearch)url.searchParams.set('research_task_id',selectedResearch); if (id !== undefined) { if (id) url.searchParams.set('case_id', id); else url.searchParams.delete('case_id'); } history.pushState({}, '', url);acceptedURL.current=location.href; }
+    if (window.parent === window) { const url = new URL(location.href);writeCreativeIntent(url,null);url.searchParams.delete('cost_return'); url.searchParams.set('tab', next); url.searchParams.delete('surface'); for(const key of ['listing_platform','listing_store','listing_market','image_action_id'])url.searchParams.delete(key); url.searchParams.delete('research_task_id'); if(next==='workspace'&&selectedResearch)url.searchParams.set('research_task_id',selectedResearch); if (id !== undefined) { if (id) url.searchParams.set('case_id', id); else url.searchParams.delete('case_id'); } history.pushState({}, '', url);acceptedURL.current=location.href; }
     requestAnimationFrame(() => headingRef.current?.focus());
   }
   function chooseStoreScope(value:string){setStoreScope(value);setAssistantContext(null);if(window.parent===window){const url=new URL(location.href);if(value==='all')url.searchParams.delete('store_scope');else url.searchParams.set('store_scope',value);history.replaceState({},'',url);acceptedURL.current=location.href;}}
   function cancelOrderSupport(){const pending=pendingOrder.current;if(!pending)return;pendingOrder.current=null;clearTimeout(pending.timer);setOrderRequest(null);pending.reject(Error('order_support_context_cancelled'));}
   function openOrderSupport(prepared:PreparedOrderSupport):Promise<void>{
     if(prepared?.context?.schema!=='commerce-order-support-context-v1'||prepared.context.scope.demo!==demo||prepared.external_execution_allowed!==false)return Promise.reject(Error('order_support_scope_mismatch'));
-    cancelOrderSupport();setError('');const id=crypto.randomUUID();setLegacyStarted(true);
+    cancelOrderSupport();setError('');const id=crypto.randomUUID();
     return new Promise((resolve,reject)=>{const timer=setTimeout(()=>finishOrderSupport(id,'order_support_context_timeout'),20000);pendingOrder.current={id,resolve,reject,timer};setOrderRequest({id,prepared});});
   }
   function finishOrderSupport(id:string,code?:string){const pending=pendingOrder.current;if(!pending||pending.id!==id)return;pendingOrder.current=null;clearTimeout(pending.timer);setOrderRequest(null);if(code){const reason=['order_support_editor_open','order_support_context_timeout','order_support_scope_mismatch'].includes(code)?code:'order_support_context_failed';if(tab!=='order-imports')setError(errorText(Error(reason)));pending.reject(Error(reason));return;}setError('');navigate('support');pending.resolve();}
@@ -181,13 +202,6 @@ function Workspace() {
   function openResearch(id: string) {
     navigate('pilots'); setResearchTaskId(id);
     if (window.parent === window) { const url = new URL(location.href); url.searchParams.set('research_task_id', id); history.replaceState({}, '', url);acceptedURL.current=location.href; }
-  }
-  function openCostSurface(surfaceId: string, boundCase?: string) {
-    if(!holdCostTransition('operations',boundCase,()=>openCostSurface(surfaceId,boundCase)))return;
-    costReturn.current=null;
-    if (boundCase) { navigate('operations',boundCase); return; }
-    navigate('operations'); setCostSurfaceId(surfaceId);
-    if(window.parent===window){const url=new URL(location.href);url.searchParams.set('surface',surfaceId);history.replaceState({},'',url);acceptedURL.current=location.href;}
   }
   function closeResearch() {
     setResearchTaskId('');
@@ -204,11 +218,14 @@ function Workspace() {
   }
   useEffect(() => {
     const hostNavigate = (event: MessageEvent) => { if (event.source === parent && event.data?.nonce === '__COMMERCE_BRIDGE_NONCE__' && event.data?.type === 'commerce:host-navigate' && labels[event.data.tab]) {if(event.data.tab==='pilots'&&typeof event.data.research_task_id==='string'&&/^[a-zA-Z0-9_-]{1,160}$/.test(event.data.research_task_id))openResearch(event.data.research_task_id);else navigate(event.data.tab);} };
-    const back = () => {const requestedURL=location.href,p=new URL(requestedURL).searchParams,next=initialDestination(p,location.hash);const sameFrame=next===currentRoute.current.tab&&(next==='workspace'?(p.get('case_id')||'')===productSelection.current:!migrated.includes(next)&&(p.get('case_id')||'')===currentRoute.current.caseId);const apply=()=>{cancelOrderSupport();setCreativeIntent(next==='creative'?readCreativeIntent(p):null);costReturn.current=next==='operations'&&p.get('cost_return')==='delivery'?{caseId:p.get('case_id')||'',delivery:true}:null;if(window.parent===window){const normalized=new URL(location.href);if(currentRoute.current.demo)normalized.searchParams.set('demo','true');else normalized.searchParams.delete('demo');history.replaceState({},'',normalized);}setStoreScope(p.get('store_scope')||'all');setAssistantContext(null); if(!sameFrame){setFramePage(null);setFrameScope(null);} setRequestedThreadId(''); threadRequest.current++; setResearchTaskId(p.get('research_task_id')||''); setProductResearchTask(next==='workspace'?p.get('research_task_id')||'':''); setListingTarget(readListingTarget(p));setListingAction(readListingAction(p));if(next==='listing')setListingCaseId(p.get('case_id')||''); if(next==='workflow')setWorkflowCase(p.get('case_id')||''); if (labels[next.replace('old:', '')]) { setTab(next); setVisited(previous => new Set([...previous,next])); setCaseId(p.get('case_id') || ''); if(next==='operations'){setCostCaseId(p.get('case_id')||'');setCostSurfaceId(p.get('surface')||'');} if(next==='workspace')setProductCaseId(p.get('case_id')||''); if (!migrated.includes(next)) { setLegacyTab(next.replace('old:', '')); setLegacyStarted(true); } }acceptedURL.current=location.href;};const nextCase=next==='workspace'?p.get('case_id')||'':productSelection.current;if(!holdCostTransition(next,p.get('case_id')||'',()=>{history.pushState({},'',requestedURL);apply();})){history.pushState({},'',acceptedURL.current);return;}if(!holdProductTransition(nextCase,()=>{history.pushState({},'',requestedURL);apply();})){history.pushState({},'',acceptedURL.current);return;}apply();};
+    const back = () => {const requestedURL=location.href,p=new URL(requestedURL).searchParams,next=initialDestination(p,location.hash);const sameFrame=next===currentRoute.current.tab&&(next==='workspace'?(p.get('case_id')||'')===productSelection.current:!migrated.includes(next)&&(p.get('case_id')||'')===currentRoute.current.caseId);const apply=()=>{cancelOrderSupport();setCreativeIntent(next==='creative'?readCreativeIntent(p):null);costReturn.current=next==='operations'&&p.get('cost_return')==='delivery'?{caseId:p.get('case_id')||'',delivery:true}:null;if(window.parent===window){const normalized=new URL(location.href);if(currentRoute.current.demo)normalized.searchParams.set('demo','true');else normalized.searchParams.delete('demo');history.replaceState({},'',normalized);}setStoreScope(p.get('store_scope')||'all');setAssistantContext(null); if(!sameFrame){setFramePage(null);setFrameScope(null);} setRequestedThreadId(''); threadRequest.current++; setResearchTaskId(p.get('research_task_id')||''); setProductResearchTask(next==='workspace'?p.get('research_task_id')||'':''); setListingTarget(readListingTarget(p));setListingAction(readListingAction(p));if(next==='listing')setListingCaseId(p.get('case_id')||''); if(next==='workflow')setWorkflowCase(p.get('case_id')||''); if (labels[next.replace('old:', '')]) { setTab(next); setVisited(previous => new Set([...previous,next])); setCaseId(p.get('case_id') || ''); if(next==='operations'){setCostCaseId(p.get('case_id')||'');} if(next==='workspace')setProductCaseId(p.get('case_id')||''); if (!migrated.includes(next)) { setLegacyTab(next.replace('old:', '')); setLegacyStarted(true); } }acceptedURL.current=location.href;};const nextCase=next==='workspace'?p.get('case_id')||'':productSelection.current;if(!holdCostTransition(next,p.get('case_id')||'',()=>{history.pushState({},'',requestedURL);apply();})){history.pushState({},'',acceptedURL.current);return;}if(!holdProductTransition(nextCase,()=>{history.pushState({},'',requestedURL);apply();})){history.pushState({},'',acceptedURL.current);return;}apply();};
     const keyboard = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setFinder(true); } };
     window.addEventListener('popstate', back); window.addEventListener('keydown', keyboard); window.addEventListener('message', hostNavigate);
     const revision = themeRevision.current;
     void api<{ theme: Theme }>('commerce_ui_get_preferences').then(result => { if (revision === themeRevision.current) { setTheme(result.theme); window.CommerceUI.applyTheme(result.theme); } }).catch(() => {});
+    void api<OptionalPluginsResponse>('commerce_optional_plugins_status', { include_manifest: true })
+      .then(result => { setPluginState(parsePluginState(result)); setPluginsResolved(true); })
+      .catch(() => { setPluginsResolved(true); });
     return () => { window.removeEventListener('popstate', back); window.removeEventListener('keydown', keyboard); window.removeEventListener('message', hostNavigate); };
   }, []);
   useEffect(()=>{
@@ -289,31 +306,42 @@ function Workspace() {
     if(hit.kind==='product')navigate('workspace',hit.id);
     else navigate(hit.kind==='task'?'tasks':'orders',hit.id);
   }
-  const found = Object.entries(labels).filter(([id, label]) => (id + label).toLowerCase().includes(query.trim().toLowerCase()));
+  const hiddenRoutes = pluginState.hiddenNavViews;
+  const visibleNavigation = useMemo(
+    () => navigation.filter(item => !item.items.every(r => hiddenRoutes.has(r))),
+    [hiddenRoutes],
+  );
+  const routePluginId = OPTIONAL_ROUTE_PLUGIN[activeTab];
+  const awaitingPluginGate = Boolean(routePluginId && !pluginsResolved);
+  const disabledPlugin = pluginsResolved ? disabledPluginForRoute(activeTab, pluginState) : null;
+  const legacyAllowed = legacyStarted && (!OPTIONAL_ROUTE_PLUGIN[legacyTab] || (pluginsResolved && !disabledPluginForRoute(legacyTab, pluginState)));
+  const found = Object.entries(labels).filter(([id, label]) => !hiddenRoutes.has(id) && (id + label).toLowerCase().includes(query.trim().toLowerCase()));
   const finderTotal=found.length+objectHits.length;
   return <div className={`app r-app ${hosted?'r-hosted':''}`} data-module={activeTab} data-keyboard-open={keyboardOpen}>
     <a href={compact&&mobileView==='chat'?'#copilot-log':'#main-workspace'} className="r-skip">跳至工作区</a>
-    <aside className="r-sidebar" aria-label="平台导航"><button className="r-brand" title="返回运营台" onClick={()=>navigate('overview')}><span><Icon name="store"/></span><div><strong>Phone-Lab</strong><small>AI 跨境运营平台</small></div></button><nav aria-label="业务模块">{navigation.map(item=>navLink(item.id,item.label,item.icon))}</nav><WorkspaceNavigation route={activeTab} select={selectWorkPage}/></aside>
+    <aside className="r-sidebar" aria-label="平台导航"><button className="r-brand" title="返回运营台" onClick={()=>navigate('overview')}><span><Icon name="store"/></span><div><strong>Phone-Lab</strong><small>AI 跨境运营平台</small></div></button><nav aria-label="业务模块">{visibleNavigation.map(item=>navLink(item.id,item.label,item.icon))}</nav><WorkspaceNavigation route={activeTab} select={selectWorkPage} hiddenRoutes={hiddenRoutes}/></aside>
     <header className="r-topbar">
       <div className="r-topbar-location" aria-label="当前位置">{destination.label!==labels[activeTab]&&<><span>{destination.label}</span><i aria-hidden="true">/</i></>}<strong>{labels[activeTab]}</strong></div>
-      <nav ref={navRef} className="r-business-nav" aria-label="工作台业务导航" onKeyDown={event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;const buttons=[...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')],index=buttons.indexOf(event.target as HTMLButtonElement);if(index<0)return;event.preventDefault();buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length]?.focus();}}>{navigation.map(item=><button key={item.id} aria-label={item.label} title={item.label} aria-current={destination.id===item.id?'page':undefined} onClick={()=>navigate(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>)}</nav>
-      <div className="r-top-controls"><Button className="r-search" icon="search" aria-label={compact?'查找工作':undefined} aria-keyshortcuts="Meta+K Control+K" title="查找任务、商品、订单与模块（⌘ K）" onClick={()=>{setQuery('');setFinder(true);}}><span>查找工作</span><kbd aria-hidden="true">⌘ K</kbd></Button><Button className="r-data-scope" onClick={()=>setSettings(true)}>{demo?'示例数据':'当前资料'}</Button><Button className="r-top-icon r-phone-toggle" icon="phone" aria-label="多手机画面与控制" title="多手机画面与控制" aria-pressed={activeTab==='phones'} onClick={()=>navigate('phones')}/><ThemeControl id="react-theme" theme={theme} busy={themeBusy} change={value=>void changeTheme(value)}/><Button className="r-top-icon" icon="gear" aria-label="设置" title="设置" onClick={()=>setSettings(true)}/><Button id="workspace-assistant-toggle" className="r-assistant-toggle" icon="chat" aria-label="切换智能助手" title="展开或收起智能助手" aria-controls="commerce-copilot" aria-expanded={assistant&&(!compact||mobileView==='chat')} aria-pressed={assistant&&(!compact||mobileView==='chat')} onClick={toggleAssistant}><span className="r-assistant-label">智能助手</span></Button></div>
+      <nav ref={navRef} className="r-business-nav" aria-label="工作台业务导航" onKeyDown={event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;const buttons=[...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')],index=buttons.indexOf(event.target as HTMLButtonElement);if(index<0)return;event.preventDefault();buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length]?.focus();}}>{visibleNavigation.map(item=><button key={item.id} aria-label={item.label} title={item.label} aria-current={destination.id===item.id?'page':undefined} onClick={()=>navigate(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>)}</nav>
+      <div className="r-top-controls"><Button className="r-search" icon="search" aria-label={compact?'查找工作':undefined} aria-keyshortcuts="Meta+K Control+K" title="查找任务、商品、订单与模块（⌘ K）" onClick={()=>{setQuery('');setFinder(true);}}><span>查找工作</span><kbd aria-hidden="true">⌘ K</kbd></Button><Button className="r-data-scope" onClick={()=>setSettings(true)}>{demo?'示例数据':'当前资料'}</Button>{!hiddenRoutes.has('phones')&&<Button className="r-top-icon r-phone-toggle" icon="phone" aria-label="多手机画面与控制" title="多手机画面与控制" aria-pressed={activeTab==='phones'} onClick={()=>navigate('phones')}/>}<ThemeControl id="react-theme" theme={theme} busy={themeBusy} change={value=>void changeTheme(value)}/><Button className="r-top-icon" icon="gear" aria-label="设置" title="设置" onClick={()=>setSettings(true)}/><Button id="workspace-assistant-toggle" className="r-assistant-toggle" icon="chat" aria-label="切换智能助手" title="展开或收起智能助手" aria-controls="commerce-copilot" aria-expanded={assistant&&(!compact||mobileView==='chat')} aria-pressed={assistant&&(!compact||mobileView==='chat')} onClick={toggleAssistant}><span className="r-assistant-label">智能助手</span></Button></div>
     </header>
     <div ref={workArea} inert={settings || !!pendingProductTransition} className={`r-work-area ${assistant?'with-assistant':''} ${compact?'is-compact':''}`} data-mobile-view={mobileView} style={{'--r-chat-width':`${chatWidth}px`} as CSSProperties}>
       <Assistant pageReady={(legacy||activeTab==='workspace')?framePage?.page===activeTab:activeTab==='store-ops'&&storeScope!=='all'?currentPage.filters?.scope===storeScope&&!!currentPage.source_refs?.store_scope:true} context={context} pageContext={currentPage} visible={assistant&&(!compact||mobileView==='chat')} close={closeAssistant} onWorkspace={()=>openProduct(productCaseId||undefined,activeTab==='workspace'?'cost':undefined)} requestedThreadId={requestedThreadId} onResearch={openResearch} onModels={()=>navigate('models')} onOpenCandidate={(id,taskId)=>navigate('workspace',id,taskId)}/>
       {assistant&&<div className="r-chat-splitter" role="separator" tabIndex={compact?-1:0} aria-label="调整对话区宽度" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={chatMax} aria-valuenow={chatWidth} aria-controls="commerce-copilot main-workspace" onPointerDown={event=>{if(event.button!==0)return;event.preventDefault();drag.current={x:event.clientX,width:chatWidth};event.currentTarget.setPointerCapture(event.pointerId);}} onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))resizeChat(drag.current.width+drag.current.x-event.clientX);}} onPointerUp={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);}} onKeyDown={event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();resizeChat(event.key==='Home'?320:event.key==='End'?chatMax:chatWidth+(event.key==='ArrowLeft'?16:-16));}}/>}
       <main className="r-main" id="main-workspace" tabIndex={-1} ref={headingRef}>
-        <CompactPageNavigation route={activeTab} select={selectWorkPage}/>
+        <CompactPageNavigation route={activeTab} select={selectWorkPage} hiddenRoutes={hiddenRoutes}/>
         <ProductStageBar route={activeTab} caseId={activeTab==='workspace'?productCaseId:activeTab==='operations'?costCaseId:activeTab==='listing'?listingCaseId:activeTab==='workflow'?workflowCase:''} select={selectWorkPage}/>
-        <HubSubTabs route={activeTab} select={selectWorkPage}/>
+        <HubSubTabs route={activeTab} select={selectWorkPage} hiddenRoutes={hiddenRoutes}/>
         <ErrorNotice>{error}</ErrorNotice>
+        {awaitingPluginGate && <Empty>正在核对可选插件状态…</Empty>}
+        {disabledPlugin && <DisabledPluginView plugin={disabledPlugin} onHome={()=>navigate('overview')} onConnections={()=>navigate('connections')}/>}
         <div hidden={tab!=='overview'}><Overview demo={demo} active={tab==='overview'} navigate={navigate} onThread={id=>void openResearchThread(id)} onResearch={openResearch} onListing={target=>openListing(target)} onProduct={(id,section)=>openProduct(id,section)}/></div>
-        {visited.has('operations')&&<div hidden={tab!=='operations'}>{costCaseId&&<div className="r-bound-workbar"><span>当前商品 · 成本与定价</span><Button onClick={()=>navigate('operations','')}>通用测算</Button></div>}<CostPage onEditState={(id,dirty)=>{costEdits.current={caseId:id,dirty};}} key={costCaseId||'general'} caseId={costCaseId} requestedSurface={costCaseId?'':costSurfaceId} onReturn={()=>openProduct(costCaseId||undefined,costReturn.current?.caseId===costCaseId&&costReturn.current.delivery?'delivery':'cost')}/>{!costCaseId&&<div className="r-page r-secondary-entry"><Button onClick={()=>navigate('restock')}>补货计划</Button></div>}</div>}
+        {visited.has('operations')&&<div hidden={tab!=='operations'}>{costCaseId&&<div className="r-bound-workbar"><span>当前商品 · 成本与定价</span><Button onClick={()=>navigate('operations','')}>通用测算</Button></div>}<CostPage onEditState={(id,dirty)=>{costEdits.current={caseId:id,dirty};}} key={costCaseId||'general'} caseId={costCaseId} onReturn={()=>openProduct(costCaseId||undefined,costReturn.current?.caseId===costCaseId&&costReturn.current.delivery?'delivery':'cost')}/>{!costCaseId&&<div className="r-page r-secondary-entry"><Button onClick={()=>navigate('restock')}>补货计划</Button></div>}</div>}
         <div hidden={tab!=='workspace'} className="r-approved-product">{visited.has('workspace')&&<Legacy tab="workspace" onCost={openProductCost} onCreative={openCreative} onSelectedProduct={(id,task)=>{productEdits.current=null;setPendingProductTransition(null);navigate('workspace',id,task);}} onEditState={receiveProductEditState} onPageContext={receiveFrameContext} onCopilot={openBusinessCopilot} onResearch={openResearch} requestedTab={productTab?.tab} requestedTabEpoch={productTab?.epoch||0} active={tab==='workspace'} demo={demo} theme={theme} caseId={productCaseId} researchTaskId={productResearchTask} onResearchContext={(id,taskId)=>{if(id!==productSelection.current)return;setProductResearchTask(taskId);if(window.parent===window&&activeTab==='workspace'){const url=new URL(location.href);if(taskId)url.searchParams.set('research_task_id',taskId);else url.searchParams.delete('research_task_id');history.replaceState({},'',url);acceptedURL.current=location.href;}}} navigate={navigate}/>}</div>
         {visited.has('listing')&&<div hidden={tab!=='listing'}><ListingPage demo={demo} active={tab==='listing'} caseId={listingCaseId} onCase={setListingCaseId} onTargetLoaded={rememberListingRoute} requestedTarget={listingTarget} requestedAction={listingAction} onSelectAction={selectListingAction} onPlatform={()=>navigate('platforms')} onProduct={(id,tab)=>openProduct(id,tab)}/></div>}
         {visited.has('store-ops')&&<div hidden={tab!=='store-ops'}><StoreWorkbench key={String(demo)} storeScope={storeScope} onStoreScope={chooseStoreScope} demo={demo} active={tab==='store-ops'} navigate={navigate} onListing={openListing} onThread={id=>void openResearchThread(id)} onResearch={openResearch}/></div>}
         {visited.has('tools')&&<div hidden={tab!=='tools'} className="r-page"><div className="r-page-heading"><h1>插件与工具发现</h1><Button onClick={()=>navigate('skills')}>自建插件与能力</Button></div><AssistantToolDiscovery active={tab==='tools'}/></div>}
-        <div hidden={tab!=='tasks'}><Tasks demo={demo} onOrderSupport={openOrderSupport} active={tab==='tasks'} requestedTask={activeTab==='tasks'?caseId:''} navigate={navigate} onResearch={openResearch} onCost={openCostSurface} onConversation={id=>void openResearchThread(id,true)}/></div>
+        <div hidden={tab!=='tasks'}><Tasks demo={demo} onOrderSupport={openOrderSupport} active={tab==='tasks'} requestedTask={activeTab==='tasks'?caseId:''} navigate={navigate} onResearch={openResearch} onConversation={id=>void openResearchThread(id,true)}/></div>
         {visited.has('pipeline')&&<div hidden={tab!=='pipeline'}><PipelineBoard demo={demo} active={tab==='pipeline'} navigate={navigate} onProduct={(id,section)=>openProduct(id,section)} onListing={target=>openListing(target)}/></div>}
         {visited.has('decisions')&&<div hidden={tab!=='decisions'}><DecisionChecks demo={demo}/></div>}
         {visited.has('ozon-wizard')&&<div hidden={tab!=='ozon-wizard'}><OzonWizard active={tab==='ozon-wizard'}/></div>}
@@ -321,21 +349,33 @@ function Workspace() {
         {visited.has('models')&&<div hidden={tab!=='models'}><Models active={tab==='models'}/></div>}
         {visited.has('routing')&&<div hidden={tab!=='routing'}><RoutingPage/></div>}
         {visited.has('usage')&&<div hidden={tab!=='usage'}><UsagePage key={String(demo)} demo={demo}/></div>}
-        {systemPages.some(page=>visited.has(page))&&<SystemPages active={systemPages.includes(tab)}>{({AcceptancePage,ReleasePage,BackupPage,TeamAccessPage})=><>
+        {systemPages.some(page=>visited.has(page))&&<SystemPages active={systemPages.includes(tab)}>{({AcceptancePage,ReleasePage,BackupPage,TeamAccessPage,ResearchPage})=><>
           {visited.has('acceptance')&&<div hidden={tab!=='acceptance'}><AcceptancePage active={tab==='acceptance'}/></div>}
           {visited.has('release')&&<div hidden={tab!=='release'}><ReleasePage/></div>}
           {visited.has('backup')&&<div hidden={tab!=='backup'}><BackupPage/></div>}
           {visited.has('team-access')&&<div hidden={tab!=='team-access'}><TeamAccessPage/></div>}
+          {visited.has('research')&&<div hidden={tab!=='research'}><ResearchPage active={tab==='research'}/></div>}
         </>}</SystemPages>}
         {visited.has('order-imports')&&<div hidden={tab!=='order-imports'}><OrderImports demo={demo} navigate={navigate} onSupport={openOrderSupport}/></div>}
         {visited.has('finance')&&<div hidden={tab!=='finance'}><SettlementPage demo={demo} navigate={navigate}/></div>}
         {visited.has('deliveries')&&<div hidden={tab!=='deliveries'}><DeliveryPage demo={demo}/></div>}
         {visited.has('workflow')&&<div hidden={tab!=='workflow'}><WorkflowCanvas caseId={workflowCase} navigate={navigate}/></div>}
         {visited.has('memory')&&<div hidden={tab!=='memory'}><LayeredMemory demo={demo} navigate={navigate}/></div>}
-        {visited.has('assistant-team')&&<div hidden={tab!=='assistant-team'}><AssistantTeam requestedDiscussion={activeTab==='assistant-team'?caseId:''} active={tab==='assistant-team'} onConversation={id=>void openResearchThread(id,false,true)}/></div>}
         {visited.has('operating-control')&&<div hidden={tab!=='operating-control'}><OperatingControl synthetic={demo} active={tab==='operating-control'} onNavigate={(route,id)=>navigate(route,id)}/></div>}
-        {visited.has('phones')&&<div hidden={tab!=='phones'} className="r-phone-embedding"><PhoneFleetPanel page embedded active={tab==='phones'} close={()=>navigate('skills')}/></div>}
-        {legacyStarted&&<div hidden={!legacy} className="r-legacy-container"><Legacy creativeIntent={creativeIntent} onCreativeOpened={creativeOpened} tab={legacyTab} active={legacy} orderSupportRequest={orderRequest} onOrderSupport={openOrderSupport} onOrderSupportResult={finishOrderSupport} onPageContext={receiveFrameContext} onCopilot={openBusinessCopilot} demo={demo} theme={theme} caseId={caseId} navigate={navigate}/></div>}
+        {visited.has('agent')&&<div hidden={tab!=='agent'}><AgentPage active={tab==='agent'} requestedRunId={activeTab==='agent'&&/^[a-f0-9]{32}$/.test(caseId)?caseId:''} navigate={navigate}/></div>}
+        {visited.has('organization')&&<div hidden={tab!=='organization'}><OrganizationPage active={tab==='organization'} requestedCaseId={activeTab==='organization'?caseId:''} navigate={navigate}/></div>}
+        {visited.has('insights')&&<div hidden={tab!=='insights'}><BusinessDraftsPage mode="reviews" active={tab==='insights'}/></div>}
+        {(visited.has('support')||orderRequest!==null)&&<div hidden={tab!=='support'}><BusinessDraftsPage mode="support" active={tab==='support'} orderSupportRequest={orderRequest} onOrderSupportResult={finishOrderSupport}/></div>}
+        {visited.has('connections')&&<div hidden={tab!=='connections'}><ConnectionsPage onNavigate={navigate} pluginState={pluginState} onPluginStateChange={setPluginState}/></div>}
+        {visited.has('alerts')&&<div hidden={tab!=='alerts'}><AlertsPage demo={demo} onNavigate={navigate}/></div>}
+        {visited.has('platforms')&&<div hidden={tab!=='platforms'}><PlatformsPage onNavigate={navigate}/></div>}
+        {visited.has('live')&&<div hidden={tab!=='live'}><LivePage active={tab==='live'} onNavigate={navigate} initialStockKey={liveStockKey}/></div>}
+        {visited.has('orders')&&<div hidden={tab!=='orders'}><OrdersPage demo={demo} selectedOrderId={activeTab==='orders'?caseId:''} onOrderSupport={openOrderSupport} onOpenAssistant={openBusinessCopilot}/></div>}
+        {visited.has('products')&&<div hidden={tab!=='products'}><ProductsPage demo={demo} onNavigate={navigate} onLiveRestock={key=>{setLiveStockKey(key);navigate('live');}}/></div>}
+        {visited.has('restock')&&<div hidden={tab!=='restock'}><RestockPage onNavigate={navigate}/></div>}
+        {visited.has('skills')&&<div hidden={tab!=='skills'}><SkillsPage requestedRunId={activeTab==='skills'?caseId:''}/></div>}
+        {visited.has('phones')&&pluginsResolved&&!disabledPluginForRoute('phones',pluginState)&&<div hidden={tab!=='phones'} className="r-phone-embedding"><PhoneFleetPanel page embedded active={tab==='phones'} close={()=>navigate('skills')}/></div>}
+        {legacyAllowed&&<div hidden={!legacy||!!disabledPlugin||awaitingPluginGate} className="r-legacy-container"><Legacy creativeIntent={creativeIntent} onCreativeOpened={creativeOpened} tab={disabledPluginForRoute(legacyTab,pluginState)?'creative':legacyTab} active={legacy&&!disabledPlugin&&!awaitingPluginGate} orderSupportRequest={orderRequest} onOrderSupport={openOrderSupport} onOrderSupportResult={finishOrderSupport} onPageContext={receiveFrameContext} onCopilot={openBusinessCopilot} demo={demo} theme={theme} caseId={caseId} navigate={navigate}/></div>}
       </main>
     </div>
     {settings && <WorkspaceSettings pinned={pinned} changePinned={changePinned} theme={theme} themeBusy={themeBusy} changeTheme={value=>void changeTheme(value)} demo={demo} changeDemo={changeMode} close={()=>setSettings(false)} error={error} connections={()=>{setSettings(false);navigate('connections');}}/>}

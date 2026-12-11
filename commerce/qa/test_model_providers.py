@@ -108,7 +108,7 @@ class ModelProviders(unittest.TestCase):
                 self.assertEqual(self.app.agent_runtime.get(sent['latest_run']['id'])['status'],'completed')
                 body=Endpoint.requests[-1]['body']
                 if engine=='vllm':
-                    spec=body['response_format']['json_schema']['schema'];self.assertEqual(spec['properties']['decision']['anyOf'][0]['properties']['calls']['maxItems'],2)
+                    self.assertEqual(body['response_format'],{'type':'json_object'})
                 else:self.assertNotIn('response_format',body)
 
     def test_cancellation_stops_the_owned_http_process_without_resubmit(self):

@@ -21,12 +21,12 @@ sys.path.insert(0, str(ROOT / 'commerce'))
 from verification_scope import changed_files, required_gate_ids, source_fingerprint, source_hashes, source_paths
 
 OUTPUT = ROOT / '.local/agent-team/builder'
-FAST_MODULES = ['test_a2ui_cost', 'test_product_workspace', 'test_listing_workspace', 'test_full_flow']
+FAST_MODULES = ['test_product_workspace', 'test_listing_workspace', 'test_full_flow']
 FULL_MODULES = FAST_MODULES + ['test_product_evidence', 'test_sourcing_channels', 'test_sourcing_integrity',
                                'test_ui_workflow_acceptance', 'test_service', 'test_copilot_transport', 'test_copilot_capabilities',
                                'test_operating_pipeline', 'test_operating_video_policy', 'test_operating_budget',
-                               'test_mobile_control', 'test_mobile_control_integration', 'test_operating_control', 'test_operating_loop', 'test_task_dispatch', 'test_operating_health', 'test_acceptance_index', 'test_operating_loop_mobile', 'test_operating_retrospect', 'test_backup_restore', 'test_manage_health', 'test_agent_text_fence', 'test_trigger_failure_spacing', 'test_trigger_failure_spacing_seam', 'test_trigger_firing', 'test_team_prompt_safety_integration', 'test_phone_screen', 'test_phone_screen_actions', 'test_decision_checks', 'test_decision_checks_mcp', 'test_ozon_read_backoff', 'test_attempt_outcome', 'test_ozon_accounts', 'test_live_connections',
-                               'test_catalog_store_identity','test_media_library','test_intel_opportunities','test_local_model_supervisor','test_catalog_media_integration','test_ozon_search_terms','test_workspace_content_citations','test_market_research_contract','test_catalog_evidence_media',
+                               'test_mobile_control', 'test_mobile_control_integration', 'test_operating_control', 'test_operating_loop', 'test_task_dispatch', 'test_operating_health', 'test_acceptance_index', 'test_operating_loop_mobile', 'test_operating_retrospect', 'test_backup_restore', 'test_manage_health', 'test_phone_screen', 'test_phone_screen_actions', 'test_decision_checks', 'test_decision_checks_mcp', 'test_ozon_read_backoff', 'test_attempt_outcome', 'test_ozon_accounts', 'test_live_connections',
+                               'test_catalog_store_identity','test_media_library','test_intel_opportunities','test_catalog_media_integration','test_ozon_search_terms','test_workspace_content_citations','test_market_research_contract','test_catalog_evidence_media',
                                'test_workspace_research', 'test_workspace_research_stdio', 'test_listing_lineage', 'test_state_migration',
                                'test_attention', 'test_evidence_capacity', 'test_host_execution', 'test_intel_articles', 'test_supply_quotes',
                                'test_creative_readiness', 'test_ozon_selection_preflight', 'test_trial_cost',
@@ -42,27 +42,27 @@ FULL_MODULES = FAST_MODULES + ['test_product_evidence', 'test_sourcing_channels'
                                'test_delivery_review', 'test_owner_review', 'test_owner_review_mcp',
                                'test_product_media', 'test_shipping_packing', 'test_shipping_rates', 'test_shipping_transport', 'test_business_workflows',
                                'test_workflow_versions', 'test_workflow_schedule', 'test_workflow_continuity', 'test_copilot_store_scope', 'test_organization', 'test_model_routes',
-                               'test_copilot_memory_scope', 'test_host_auto_routing_contract', 'test_skill_readiness',
+                               'test_copilot_memory_scope', 'test_host_auto_routing_contract',
                                'test_agent_runtime', 'test_autonomy', 'test_chain_budget', 'test_state_recovery',
                                'test_runtime_supervision', 'test_host_auto_research_contract',
                                'test_host_continuation_contract', 'test_host_diagnostics',
                                'test_host_native_receipts', 'test_host_native_transport',
                                'test_host_parent_fencing', 'test_host_pipeline',
                                'test_host_recovery_contract', 'test_host_worker_http',
-                               'test_sealeap_draft_protocol', 'test_capability_mcp', 'test_phone_bridge', 'test_store_scopes',
-                               'test_agent_protocols', 'test_model_providers', 'test_execution_history',
+                               'test_capability_mcp', 'test_phone_bridge', 'test_store_scopes',
+                               'test_model_providers', 'test_execution_history',
                                'test_paos_round2', 'test_crawler_endurance', 'test_team_access', 'test_object_search', 'test_goal_trace',
-                               'test_device_access', 'test_mobile_app',
                                # The extension runtime executes scheduled read-only work; its failure path is
                                # shared by every schedule, so its suites are part of the full profile.
                                'test_extension_failure', 'test_extension_runtime', 'test_extension_runtime_agents', 'test_extension_runtime_cancellation',
                                'test_extension_runtime_deadlines', 'test_extension_runtime_media', 'test_extension_runtime_network',
                                'test_extension_runtime_output_contract', 'test_extension_runtime_schedules',
-                               'test_channel_evidence', 'test_protocol_negotiation', 'test_skill_evaluations',
+                               'test_channel_evidence', 'test_protocol_negotiation',
                                'test_memory_evaluations', 'test_model_evaluations', 'test_fulfillment_ledger',
                                'test_product_identity_mapping', 'test_phone_fleet', 'test_source_privacy',
                                'test_storefront_drafts', 'test_crawler_operations',
-                               'test_ozon_finance_guard', 'test_mcp_disclosure']
+                               'test_ozon_finance_guard', 'test_mcp_disclosure',
+                               'test_optional_plugins', 'test_feishu_longconn']
 NOT_COVERED = ['Native Harness/Codex/Hermes desktop interaction and host versions',
                'Physical devices, real stores, provider models, payments, messages and publishing',
                'Python suites outside the explicit profile allowlist; whole-product acceptance',
@@ -208,25 +208,6 @@ def validate_team_access_report(report):
     ):
         if required not in calls:
             raise ValueError('team_access_missing_call:' + required)
-
-
-def validate_mobile_pwa_report(report):
-    """The PWA preview proves pairing/revocation but no remote or business actions."""
-    if type(report) is not dict or report.get('completed') is not True:
-        raise ValueError('mobile_pwa_report_incomplete')
-    if report.get('errors') or report.get('external'):
-        raise ValueError('mobile_pwa_report_unclean')
-    if report.get('remote_access_enabled') is not False:
-        raise ValueError('mobile_pwa_remote_access_must_stay_disabled')
-    if any(
-        report.get(key) is not False
-        for key in ('unrestricted_business_data_exposed', 'object_payload_exposed', 'actions_enabled')
-    ):
-        raise ValueError('mobile_pwa_boundary_weakened')
-    if report.get('business_data_exposed') is not True:
-        raise ValueError('mobile_pwa_scoped_task_projection_missing')
-    if type(report.get('checks')) is not list or len(report['checks']) < 5:
-        raise ValueError('mobile_pwa_checks_incomplete')
 
 
 def validate_model_evaluation_report(report, expected):
@@ -836,8 +817,6 @@ def main(argv=None):
                              ['python-dependencies', 'node-dependencies', 'browser-dependencies']))
             commands.append(('team-access-browser', [node, 'commerce/qa/team_access_ui.mjs'], '.', 180,
                              ['python-dependencies', 'node-dependencies', 'browser-dependencies']))
-            commands.append(('mobile-pwa-browser', [node, 'commerce/qa/mobile_pwa_ui.mjs'], '.', 240,
-                             ['python-dependencies', 'node-dependencies', 'browser-dependencies']))
             commands.append(('model-evaluation-browser', [node, 'commerce/qa/model_evaluation_ui.mjs'], '.', 180,
                              ['python-dependencies', 'node-dependencies', 'browser-dependencies']))
             commands.append(('fulfillment-browser', [node, 'commerce/qa/fulfillment_ledger_ui.mjs'], '.', 180,
@@ -946,13 +925,6 @@ def main(argv=None):
                         receipt['team_access_checks'] = team_report['checks']
                     except (OSError, KeyError, ValueError):
                         result.update(status='failed', reason='Missing or invalid team access interaction receipt')
-                if name == 'mobile-pwa-browser' and result['status'] == 'passed':
-                    try:
-                        mobile_report = json.loads((evidence / 'mobile-pwa-browser.json').read_text())
-                        validate_mobile_pwa_report(mobile_report)
-                        receipt['mobile_pwa_checks'] = mobile_report['checks']
-                    except (OSError, KeyError, ValueError):
-                        result.update(status='failed', reason='Missing or invalid mobile PWA interaction receipt')
                 if name == 'model-evaluation-browser' and result['status'] == 'passed':
                     try:
                         model_report = json.loads((evidence / 'model-evaluation-browser.json').read_text())

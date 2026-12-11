@@ -53,31 +53,6 @@ class Migration(unittest.TestCase):
             self.assertEqual(db.execute('select id from tasks').fetchone(),('previous',))
         with self.assertRaisesRegex(ValueError,'already_exists'):restore(self.bundle,self.target,sha)
 
-    def test_installed_skills_copy_only_registered_content_and_require_matching_hash(self):
-        import hashlib
-        from install_app import install_skill_sources
-        stage = self.state.parent/'app'
-        index = stage/'commerce/sealeap/catalogue.json'
-        index.parent.mkdir(parents=True)
-        sources = self.state.parent/'references'
-        repo = sources/'example'
-        (repo/'skill').mkdir(parents=True)
-        (repo/'LICENSE').write_text('example license')
-        (repo/'private.log').write_text('excluded')
-        reference = repo/'skill/SKILL.md'
-        reference.write_bytes(b'sample')
-        index.write_text(json.dumps({'skills': [{'repo':'example','path':'skill/SKILL.md',
-            'files':[{'path':'SKILL.md','sha256': hashlib.sha256(b'sample').hexdigest()}]}],
-            'sources':[{'id':'example'}]}))
-        self.assertEqual(install_skill_sources(stage, sources), 1)
-        installed = stage/'.local/sealeap-sources/example'
-        self.assertEqual((installed/'skill/SKILL.md').read_bytes(), b'sample')
-        self.assertTrue((installed/'LICENSE').is_file())
-        self.assertFalse((installed/'private.log').exists())
-        reference.write_bytes(b'changed')
-        with self.assertRaisesRegex(ValueError, 'integrity'):
-            install_skill_sources(stage, sources)
-
     def test_rejects_tampering_without_publishing_partial_destination(self):
         sha=pack(self.state,self.bundle)['manifest_sha256']
         with self.assertRaisesRegex(ValueError,'digest_mismatch'):restore(self.bundle,self.target,'wrong')

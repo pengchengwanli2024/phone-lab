@@ -2,11 +2,11 @@ import {useEffect,useRef,useState} from 'react';
 import {api,errorText} from './api';
 import {Button,Empty,ErrorNotice,Panel,Status} from './ui';
 
-type Origin='agent'|'skills'|'assistant-team';
+type Origin='agent'|'skills';
 interface RecordItem {key:string;id:string;title:string|null;status:string|null;at?:string|number|null;origin:Origin;version?:number|null}
 interface HistoryPage {items:RecordItem[];next_cursor:string|null}
 interface Filters {query:string;origin:string;status:string}
-const names:Record<Origin,string>={agent:'模型分析',skills:'自建能力','assistant-team':'团队讨论'};
+const names:Record<Origin,string>={agent:'模型分析',skills:'自建能力'};
 const states=['queued','running','cancel_requested','cancelling','awaiting_input','awaiting_review','pending_review','partial','completed','succeeded','success','failed','unknown','interrupted','cancelled','blocked'];
 export function executionTime(value?:string|number|null) {
   if(value==null||value==='')return '时间未记录';

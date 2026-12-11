@@ -111,12 +111,6 @@ def invoke_with_explicit_fault(tool, args=None, client='local'):
         loop_evidence['revision'] += 1
         return {'case_id': args['case_id'], 'currency': currency, 'evidence_revision': loop_evidence['revision']}
     result = original_invoke(tool, args or {}, client)
-    # QA-only opt-in: commit the real synthetic action, then withhold its response
-    # past the browser timeout. This checks unknown recovery without faking data.
-    fault = server.STATE / '.delay-next-cost-response'
-    if tool == 'commerce_a2ui_action' and fault.is_file():
-        fault.unlink()
-        time.sleep(22)
     return result
 
 

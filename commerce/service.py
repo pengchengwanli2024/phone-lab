@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import hashlib
+import hmac
 from commerce_core import Core, PLATFORMS
 from operations_analysis import unit_economics, restock_plan, input_schema, UNIT_FIELDS, STOCK_FIELDS
 from packing_estimate import estimate as packing_estimate, definitions as packing_definitions
@@ -24,7 +25,6 @@ from workflow_schedule import WorkflowSchedule, definitions as workflow_schedule
 from operating_pipeline import OperatingPipeline, definitions as operating_pipeline_definitions
 from operating_budget import OperatingBudget, definitions as operating_budget_definitions
 from mobile_control import MobileControl, definitions as mobile_control_definitions
-from device_access import DeviceAccess, definitions as device_access_definitions
 from operating_control import OperatingControl, definitions as operating_control_definitions
 from operating_loop import OperatingLoop, definitions as operating_loop_definitions
 from task_dispatch import TaskDispatch, definitions as task_dispatch_definitions
@@ -35,7 +35,13 @@ from operating_retrospect import OperatingRetrospect, definitions as operating_r
 from media_library import MediaLibrary, definitions as media_library_definitions
 from intel_opportunities import IntelOpportunities, definitions as intel_opportunity_definitions
 from ozon_search_terms import OzonSearchTerms, definitions as ozon_search_terms_definitions
-from ozon_finance_guard import OzonFinanceGuard, definitions as ozon_finance_guard_definitions
+from ozon_finance_guard import (
+    OzonFinanceGuard,
+    build_price_lock_body,
+    definitions as ozon_finance_guard_definitions,
+)
+from optional_plugins import OptionalPluginRegistry, definitions as optional_plugins_definitions
+from feishu_longconn import FeishuLongConn, definitions as feishu_longconn_definitions
 from layered_memory import LayeredMemory, definitions as memory_definitions
 from knowledge_ranking import ranked_notes
 from research import template as collection_template, validate as collection_check, export as collection_export, digest, canonical
@@ -93,8 +99,6 @@ from storefront_drafts import StorefrontDrafts, definitions as storefront_draft_
 from listing_reconciliation import ListingReconciliation, definitions as listing_reconciliation_definitions
 from listing_schema import ListingSchema, definitions as listing_schema_definitions
 from listing_release import ListingReleases, definitions as listing_release_definitions
-from sealeap_library import SkillLibrary, definitions as skill_tools
-from skill_evaluations import SkillEvaluations, definitions as skill_evaluation_definitions
 from autonomy import Autonomy
 from organization import Organization
 from organization_exchange import definitions as exchange_definitions
@@ -107,17 +111,13 @@ from social_intel.store import SocialStore, definitions as social_definitions
 from business_workflows import BusinessWorkflows, definitions as business_definitions
 from workflow_continuity import WorkflowContinuity, definitions as workflow_definitions
 from copilot import Copilot, definitions as copilot_definitions
-from assistant_team import AssistantTeams, definitions as assistant_team_definitions
-from engineering import EngineeringTeam, definitions as engineering_definitions
 from release_preflight import assessment as release_assessment, definitions as release_definitions
 from backup_control import BackupControl, definitions as backup_definitions
 from message_delivery import MessageDelivery, definitions as message_delivery_definitions
-from assistant_speech import SpeechReader, definitions as assistant_speech_definitions
 from tool_discovery import ToolDiscovery, definitions as tool_discovery_definitions
 from form_drafts import FormDrafts, definitions as form_draft_definitions
 from product_workspace import ProductWorkspace, definitions as workspace_definitions
 from workspace_research import WorkspaceResearch, definitions as workspace_research_definitions
-from a2ui.cost import CostSurfaces, definitions as a2ui_definitions, dispatch as a2ui_dispatch
 from market_research import MarketResearch, definitions as market_research_definitions
 from host_execution import HostExecution, definitions as host_execution_definitions
 from attention import Attention, definitions as attention_definitions
@@ -259,8 +259,6 @@ TOOLS.extend(storefront_draft_definitions(schema,S))
 TOOLS.extend(listing_reconciliation_definitions(schema,S))
 TOOLS.extend(listing_schema_definitions(schema,S))
 TOOLS.extend(listing_release_definitions(schema,S))
-TOOLS.extend(skill_tools(schema, S))
-TOOLS.extend(skill_evaluation_definitions(schema, S))
 TOOLS.extend(agent_definitions(schema, S))
 TOOLS.extend(exposure_definitions(schema, S))
 TOOLS.extend(intel_reading_definitions(schema, S))
@@ -275,13 +273,10 @@ TOOLS.extend(exchange_definitions(schema, S))
 TOOLS.extend(business_definitions(schema))
 TOOLS.extend(workflow_definitions(schema,S,FILTERS))
 TOOLS.extend(copilot_definitions(schema,S))
-TOOLS.extend(assistant_team_definitions(schema,S))
-TOOLS.extend(assistant_speech_definitions(schema,S))
 TOOLS.extend(tool_discovery_definitions(schema,S))
 TOOLS.extend(form_draft_definitions(schema))
 TOOLS.extend(workspace_definitions(schema,S))
 TOOLS.extend(workspace_research_definitions(schema,S))
-TOOLS.extend(a2ui_definitions(schema))
 TOOLS.extend(channel_definitions(schema,S))
 TOOLS.extend(channel_evidence_definitions(schema,S))
 TOOLS.extend(protocol_negotiation_definitions(schema,S))
@@ -314,7 +309,6 @@ TOOLS.extend(workflow_schedule_definitions(schema,S))
 TOOLS.extend(operating_pipeline_definitions(schema,S))
 TOOLS.extend(operating_budget_definitions(schema,S))
 TOOLS.extend(mobile_control_definitions(schema,S))
-TOOLS.extend(device_access_definitions(schema,S))
 TOOLS.extend(operating_control_definitions(schema,S))
 TOOLS.extend(operating_loop_definitions(schema,S))
 TOOLS.extend(task_dispatch_definitions(schema,S))
@@ -327,10 +321,11 @@ TOOLS.extend(team_access_definitions(schema,S))
 TOOLS.extend(execution_history_tools(schema))
 TOOLS.extend(order_support_definitions(schema))
 TOOLS.extend(order_fulfillment_definitions(schema,S))
-TOOLS.extend(engineering_definitions(schema))
 TOOLS.extend(release_definitions(schema))
 TOOLS.extend(backup_definitions(schema, S))
 TOOLS.extend(message_delivery_definitions(schema, S))
+TOOLS.extend(optional_plugins_definitions(schema, S))
+TOOLS.extend(feishu_longconn_definitions(schema, S))
 
 
 class Commerce:
@@ -359,8 +354,6 @@ class Commerce:
         self.channel_evidence=ChannelEvidence(self.core)
         self.live_plans=LivePlanning(self.live)
         self.creative=CreativeStudio(self.core,self.state)
-        self.skills=SkillLibrary(self.core,self.state,tool_catalog=lambda:TOOLS)
-        self.skill_evaluations=SkillEvaluations(self)
         self.autonomy=Autonomy(self)
         self.organization=Organization(self)
         self.exposure=Exposure(self)
@@ -434,15 +427,75 @@ class Commerce:
         self.memory=LayeredMemory(self)
         self.store_scopes=StoreScopes(self)
         self.team_access=TeamAccess(self)
-        self.device_access=DeviceAccess(self)
         self.execution_history=ExecutionHistory(self)
         self.order_support=OrderSupport(self)
         self.order_fulfillment=OrderFulfillmentPlanner(self)
-        self.assistant_team=AssistantTeams(self)
-        self.engineering=EngineeringTeam(self)
-        self.assistant_speech=SpeechReader(self)
         self.tool_discovery=ToolDiscovery(self)
-        self.a2ui=CostSurfaces(self.core, unit_economics, workspace=self.product_workspace)
+        self.optional_plugins=OptionalPluginRegistry(self.state)
+        self.feishu_longconn=FeishuLongConn(self.core,self.state,handlers=self._feishu_handlers())
+
+    def _feishu_handlers(self):
+        return {
+            'ack_alert': self._feishu_ack_alert,
+            'price_guard_approve': self._feishu_price_guard_approve,
+            'listing_review_ack': self._feishu_listing_review_ack,
+        }
+
+    def _feishu_ack_alert(self,context):
+        target=context['target'];alert_id=target['alert_id'];source_sha=target['source_sha256']
+        for alert in self.operations.list(demo=False)['alerts']:
+            if alert['id']==alert_id:
+                if not hmac.compare_digest(str(alert.get('source_sha256') or ''),source_sha):raise ValueError('alert_source_changed')
+                ack=self.operations.acknowledge(alert_id,demo=False)
+                return {'acknowledged':True,'source':'ops_alerts','alert_id':alert_id,'status':ack['status'],'actor_open_id':context['actor_open_id'],'external_execution_allowed':False}
+        for alert in self.live.alerts()['alerts']:
+            if alert['id']==alert_id:
+                if not hmac.compare_digest(str(alert.get('source_sha256') or ''),source_sha):raise ValueError('alert_source_changed')
+                ack=self.live.acknowledge(alert_id)
+                return {'acknowledged':True,'source':'live_alerts','alert_id':alert_id,'status':ack['status'],'actor_open_id':context['actor_open_id'],'external_execution_allowed':False}
+        raise ValueError('alert_not_found')
+
+    def _feishu_price_guard_approve(self,context):
+        target=context['target']
+        body=build_price_lock_body(
+            offer_id=target['offer_id'],
+            price=target['price'],
+            min_price=target['min_price'],
+            currency_code=target['currency_code'],
+            product_id=target.get('product_id'),
+            old_price=target.get('old_price'),
+            auto_action_enabled=target.get('auto_action_enabled','DISABLED'),
+            min_price_for_auto_actions_enabled=True,
+        )
+        return {
+            'status':'owner_approval_intent_recorded',
+            'offer_id':target['offer_id'],
+            'idempotency_key':target['idempotency_key'],
+            'price_lock_body':body,
+            'actor_open_id':context['actor_open_id'],
+            'expected_sha256':context['expected_sha256'],
+            'requires_explicit_lock_execution':True,
+            'external_execution_allowed':False,
+        }
+
+    def _feishu_listing_review_ack(self,context):
+        target=context['target']
+        review=self.owner_reviews.get(case_id=target['case_id'],platform=target['platform'],store_ref=target['store_ref'],market=target['market'])
+        if not hmac.compare_digest(str(review.get('binding_sha256') or ''),target['binding_sha256']):raise ValueError('listing_binding_changed')
+        if target.get('review_sha256') and not hmac.compare_digest(str(review.get('review_sha256') or ''),target['review_sha256']):raise ValueError('listing_review_changed')
+        return {
+            'status':'listing_review_preview_acknowledged',
+            'case_id':target['case_id'],
+            'platform':target['platform'],
+            'store_ref':target['store_ref'],
+            'market':target['market'],
+            'binding_sha256':review['binding_sha256'],
+            'review_status':review['status'],
+            'owner_review_current':bool(review['current']),
+            'actor_open_id':context['actor_open_id'],
+            'requires_explicit_submission_gate':True,
+            'external_execution_allowed':False,
+        }
 
     def validate(self,name,args):
         definition=next((x[2]for x in TOOLS if x[0]==name),None)
@@ -490,7 +543,10 @@ class Commerce:
     def invoke(self,name,args,client='local'):
         self.validate(name,args)
         if client not in ['codex','hermes','harness','browser','local','test']:raise ValueError('invalid_client')
+        if not self.optional_plugins.is_tool_enabled(name):raise ValueError('optional_plugin_disabled')
         with self.core.db() as c:c.execute('INSERT OR REPLACE INTO clients VALUES (?,?)',(client,now()))
+        if name in ('commerce_optional_plugins_status','commerce_optional_plugins_set'):return self.optional_plugins.invoke(name,args)
+        if name in ('commerce_feishu_longconn_status','commerce_feishu_longconn_events','commerce_feishu_longconn_card_preview','commerce_feishu_longconn_toggle'):return self.feishu_longconn.invoke(name,args)
         if name=='commerce_ozon_accounts_list':return self.ozon_accounts.listing()
         if name=='commerce_ozon_account_status':return self.ozon_accounts.status(**args)
         if name in ('commerce_web_search','commerce_web_read'):return self.public_web.invoke(name,args)
@@ -519,7 +575,6 @@ class Commerce:
         if name.startswith('commerce_ozon_search_terms_'):return self.ozon_search_terms.invoke(name,args)
         if name in ('commerce_ozon_accrual_sync','commerce_ozon_price_guard_read','commerce_ozon_price_guard_lock'):return self.ozon_finance_guard.invoke(name,args)
         if name in ('commerce_mobile_command','commerce_mobile_receipt_get','commerce_mobile_decision_get','commerce_mobile_project'):return self.mobile_control.invoke(name,args)
-        if name in {d[0] for d in device_access_definitions(schema,S)}:return self.device_access.invoke(name,args)
         if name.startswith('commerce_memory_'):return self.memory.invoke(name,args)
         if name=='commerce_orders_list' and args.get('import_batch_id'):return self.order_imports.orders(args['import_batch_id'],args)
         if name=='commerce_model_list':return self.models.catalog()
@@ -542,9 +597,6 @@ class Commerce:
         if name=='commerce_capability_open_setup':return capability_open_setup(self)
         if name=='commerce_phone_open':return phone_open(self)
         if name=='commerce_extension_tools_discover':return self.tool_discovery.invoke(name,args)
-        if name.startswith('commerce_assistant_team_'):return self.assistant_team.invoke(name,args)
-        if name.startswith('commerce_engineering_'):return self.engineering.invoke(name,args)
-        if name=='commerce_assistant_speech':return self.assistant_speech.invoke(name,args)
         if name.startswith('commerce_extension_'):return self.extensions.invoke(name,args)
         if name.startswith('commerce_copilot_'):return self.copilot.invoke(name,args)
         if name.startswith('commerce_market_research_'):return self.market_research.invoke(name,args)
@@ -552,12 +604,10 @@ class Commerce:
         if name.startswith('commerce_workspace_research_'):return self.workspace_research.invoke(name,args)
         if name.startswith('commerce_workspace_'):return self.product_workspace.invoke(name,args)
         if name.startswith('commerce_product_evidence_'):return self.product_evidence.invoke(name,args)
-        if name.startswith('commerce_a2ui_'):return a2ui_dispatch(self.a2ui,name,args)
         if name=='commerce_report_create':return self.workflow.report(args)
         if name=='commerce_workflow_task_create':return self.workflow.source_task(args)
         if name=='commerce_task_continue':
             extension_run=self.capability_tasks.find(args['task_id'])
-            if extension_run and extension_run.get('_task_owner')=='engineering':raise ValueError('engineering_task_use_execution_controls')
             if extension_run:raise ValueError('media_plugin_task_use_execution_controls' if extension_run.get('_task_owner')=='media_plugin' else 'extension_task_use_capability_runtime')
             return self.workflow.continue_task(args)
         if name=='commerce_execution_history':return self.execution_history.invoke(name,args)
@@ -618,8 +668,6 @@ class Commerce:
         if name.startswith('commerce_media_provider_'):return self.media_providers.invoke(name,args)
         if name.startswith('commerce_media_'):return self.media.invoke(name,args)
         if name.startswith('commerce_creative_'):return self.creative.invoke(name,args)
-        if name.startswith('commerce_skills_evaluation_'):return self.skill_evaluations.invoke(name,args)
-        if name.startswith('commerce_skills_'):return self.skills.invoke(name,args)
         if name=='commerce_live_readiness':return self.live_plans.readiness(**args)
         if name=='commerce_live_restock_list':return self.live_plans.list()
         if name=='commerce_live_restock_save':return self.live_plans.save(**args)

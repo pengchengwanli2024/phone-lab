@@ -24,7 +24,7 @@ class BackendTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.backend.validate_call({"tool": name, "arguments": {}})
         self.assertEqual(self.backend.validate_call({"tool": "commerce_status", "arguments": {}})["client"], "hermes")
-        self.backend.validate_call({"tool": "commerce_a2ui_get", "arguments": {}})
+        self.backend.validate_call({"tool": "commerce_dashboard", "arguments": {}})
 
     def test_arguments_must_be_an_object(self):
         """不隐式接受数组、空值或调用端身份。"""

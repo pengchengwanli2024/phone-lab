@@ -295,8 +295,6 @@ class MarketResearch:
         with self.core.db() as db:
             frozen=db.execute('SELECT payload FROM agent_runs WHERE id=?',(job['run_id'],)).fetchone()
         frozen_payload=json.loads(frozen[0]) if frozen else {}
-        if frozen_payload.get('assistant_team'):
-            payload={**payload,'assistant_team':self.service.assistant_team.prompt_context(frozen_payload['assistant_team'])}
         selection=frozen_payload.get('capability_selection')
         if selection:
             self.service.copilot.capabilities.freeze(job['_context'],selection['capability_ids'],selection['selection_sha256'])

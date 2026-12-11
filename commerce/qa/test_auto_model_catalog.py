@@ -98,26 +98,4 @@ class AutoModelCatalog(unittest.TestCase):
         self.assertNotIn('api_key',public);self.assertNotIn('credential_ref',public)
 
 
-class LocalConversationSchema(unittest.TestCase):
-    def schema_for(self,**payload):
-        from model_providers.inference import invoke
-        answer={'phase':'answer','answer':'2','questions':[],'evidence_refs':[],'proposals':[]}
-        result={'decision':{'decision':answer},'provider':'synthetic','model':'synthetic-local'}
-        with patch('model_providers.inference.invoke_json',return_value=result) as request:
-            invoke({'observations':[],'tools':[],**payload},lambda:False,
-                {'engine':'llama_cpp','json_mode':True,'model':'synthetic-local'})
-        return request.call_args.kwargs['output_schema'],{'decision':answer}
-
-    def test_general_conversation_can_finish_without_unnecessary_question_or_read(self):
-        import jsonschema
-        schema,value=self.schema_for(evidence_required=False)
-        jsonschema.validate(value,schema)
-
-    def test_business_scope_keeps_existing_evidence_boundary(self):
-        import jsonschema
-        for payload in ({},{'evidence_required':True}):
-            schema,value=self.schema_for(**payload)
-            with self.assertRaises(jsonschema.ValidationError):jsonschema.validate(value,schema)
-
-
 if __name__=='__main__':unittest.main()

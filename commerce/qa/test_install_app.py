@@ -1,10 +1,8 @@
 """App installation into a fresh directory: guarded destinations and copied components."""
-import os
 import sys
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import install_app
@@ -27,23 +25,6 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'destination_inside_source_component'):
             install_app.install(inside)
         self.assertFalse(inside.exists())
-
-    def test_destination_inside_pinned_skill_sources_is_rejected(self):
-        with tempfile.TemporaryDirectory() as folder:
-            source = Path(folder) / 'sources'
-            source.mkdir()
-            with patch.dict(os.environ, {'SEALEAP_SOURCE_ROOT': str(source)}):
-                with self.assertRaisesRegex(ValueError, 'destination_inside_skill_sources'):
-                    install_app.install(source / 'nested')
-            self.assertEqual(list(source.iterdir()), [])
-
-    def test_a_missing_skill_source_directory_fails_closed(self):
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / 'app'
-            with patch.dict(os.environ, {'SEALEAP_SOURCE_ROOT': str(Path(folder) / 'absent')}):
-                with self.assertRaisesRegex(ValueError, 'skill_source_directory_missing'):
-                    install_app.install(target)
-            self.assertFalse(target.exists())
 
     def test_install_components_are_the_documented_set(self):
         self.assertEqual(install_app.COMPONENTS,

@@ -10,7 +10,7 @@ import sys
 
 def locked_packages(root, python_version):
     packages = {}
-    for filename in ('commerce/requirements.txt', 'commerce/a2ui/requirements.txt'):
+    for filename in ('commerce/requirements.txt',):
         for line in (root / filename).read_text().splitlines():
             line = line.strip()
             if not line or line.startswith(('#', '-r ')):

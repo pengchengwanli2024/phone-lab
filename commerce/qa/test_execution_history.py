@@ -47,15 +47,6 @@ class ExecutionHistoryTests(unittest.TestCase):
             db.execute('INSERT INTO extension_runs VALUES(?,?,?,?,?,?)',
                        (ident, ident, 'fixture_skill', status, json.dumps(doc), at))
 
-    def team(self, ident, runs=(), at=1800000000, **changes):
-        doc = {'id': ident, 'question': '合成团队问题', 'created': at,
-               'members': [{'run_id': run, 'thread_id': 'synthetic-thread', 'profile_id': 'synthetic-profile'} for run in runs],
-               'profile_snapshots': {'secret': 'synthetic-profile-must-stay-private'},
-               'model_pins': {'secret': 'synthetic-model-must-stay-private'}, **changes}
-        with self.app.core.db() as db:
-            db.execute('INSERT INTO assistant_team_discussions VALUES(?,?,?,?,?)',
-                       (ident, ident, 'synthetic-team-request-must-stay-private', json.dumps(doc), at))
-
     def snapshot(self):
         with self.app.core.db() as db:
             return {name: db.execute('SELECT * FROM "' + name + '" ORDER BY rowid').fetchall()
@@ -76,12 +67,10 @@ class ExecutionHistoryTests(unittest.TestCase):
             self.agent(f'row_{i:03}')
         for i in range(125):
             self.skill(f'row_{i:03}')
-        for i in range(35):
-            self.team(f'row_{i:03}', ['row_000'])
         rows = self.all_pages(limit=7)
-        expected = [f'{origin}:row_{i:03}' for origin, count in [('agent', 45), ('assistant-team', 35), ('skills', 125)] for i in range(count)]
+        expected = [f'{origin}:row_{i:03}' for origin, count in [('agent', 45), ('skills', 125)] for i in range(count)]
         self.assertEqual([r['key'] for r in rows], expected)
-        self.assertEqual(len({r['key'] for r in rows}), 205)
+        self.assertEqual(len({r['key'] for r in rows}), 170)
 
     def test_snapshot_watermarks_keep_later_insertions_out_of_in_progress_pages(self):
         for i in range(8):
@@ -99,12 +88,11 @@ class ExecutionHistoryTests(unittest.TestCase):
     def test_original_states_source_and_literal_keyword_filters_are_server_side(self):
         self.agent('same-id', status='completed', title='合成目标百分号 %')
         self.skill('same-id', status='succeeded', title='合成目标旧版')
-        self.team('same-id', ['same-id'])
-        self.assertEqual([r['origin'] for r in self.all_pages(status='completed')], ['agent', 'assistant-team'])
+        self.assertEqual([r['origin'] for r in self.all_pages(status='completed')], ['agent'])
         self.assertEqual([r['origin'] for r in self.all_pages(status='succeeded')], ['skills'])
         self.assertEqual([r['origin'] for r in self.all_pages(query='旧版', origin='skills')], ['skills'])
         self.assertEqual([r['origin'] for r in self.all_pages(query='%')], ['agent'])
-        self.assertEqual(len(self.all_pages(query='same-id')), 3)
+        self.assertEqual(len(self.all_pages(query='same-id')), 2)
         self.assertEqual(self.all_pages(query="' OR 1=1 --"), [])
         self.assertEqual(self.all_pages(status='future_historical_state'), [])
 
@@ -182,55 +170,25 @@ class ExecutionHistoryTests(unittest.TestCase):
     def test_minimal_metadata_redacts_titles_and_does_not_use_getters_or_write(self):
         secret = 'sk-' + 'SYNTHETICSECRET' * 3
         self.agent('private-agent', title='合成问题 token=synthetic-token ' + secret)
-        self.skill('private-skill', title='合成能力 Bearer synthetic-bearer-secret')
-        self.team('private-team', ['private-agent'], question='合成团队 /Users/synthetic/private/path')
+        self.skill('private-skill', title='合成能力 Bearer synthetic-bearer-secret /Users/synthetic/private/path')
         before = self.snapshot()
         with patch.object(self.app.agent_runtime, 'get', side_effect=AssertionError('getter')), \
                 patch.object(self.app.agent_runtime, '_get', side_effect=AssertionError('getter')), \
                 patch.object(self.app.extensions, 'run_get', side_effect=AssertionError('getter')), \
-                patch.object(self.app.assistant_team, 'discussion_get', side_effect=AssertionError('getter')), \
                 patch('agent_runtime.model.invoke', side_effect=AssertionError('model')):
             value = self.history.listing()
         self.assertEqual(self.snapshot(), before)
         raw = json.dumps(value)
-        for sensitive in (secret, 'synthetic-token', 'synthetic-bearer-secret', '/Users/synthetic', 'must-stay-private', 'payload', 'request', 'model_pins'):
+        for sensitive in (secret, 'synthetic-token', 'synthetic-bearer-secret', '/Users/synthetic', 'must-stay-private', 'payload', 'request'):
             self.assertNotIn(sensitive, raw)
         for row in value['items']:
             self.assertEqual(set(row), {'key', 'id', 'origin', 'title', 'status', 'at', 'version'})
         self.assertEqual(self.history.listing(query='synthetic-token')['items'], [])
 
-    def test_team_status_matches_original_detail_precedence_without_advancing(self):
-        for ident, state in [('completed', 'completed'), ('queued', 'queued'), ('running', 'running'), ('unknown', 'unknown'), ('input', 'awaiting_input')]:
-            self.agent(ident, status=state)
-        cases = [(['queued'], {}), (['completed', 'queued'], {}), (['unknown'], {}), (['input'], {}),
-                 (['input', 'completed'], {}), (['completed'], {'mode': 'collaborate', 'collaboration_state': 'running'}),
-                 (['completed'], {'mode': 'collaborate', 'plan': [{}, {}]}),
-                 (['input'], {'mode': 'collaborate', 'collaboration_state': 'completed'}),
-                 (['queued'], {'collaboration_state': 'cancelled'}),
-                 (['unknown'], {'collaboration_state': 'cancelled'}),
-                 (['completed'], {'collaboration_state': 'failed'}), ([], {})]
-        for i, (members, fields) in enumerate(cases):
-            self.team(f'discussion_{i:02}', members, **fields)
-        original = {f'discussion_{i:02}': self.app.assistant_team.discussion_get(f'discussion_{i:02}')['status'] for i in range(len(cases))}
-        rows = self.all_pages(origin='assistant-team', limit=3)
-        self.assertEqual({r['id']: r['status'] for r in rows}, original)
-        self.team('missing_member', ['absent'])
-        self.assertIsNone(self.history.listing(query='missing_member')['items'][0]['status'])
-
-    def test_team_research_and_continuation_states_follow_exact_stored_references(self):
-        self.agent('original', status='unknown'); self.agent('continuation', status='completed')
-        self.team('research', ['original'])
-        self.team('continued', ['original'], members=[{'run_id': 'original', 'continuation_run_id': 'continuation'}])
-        with self.app.core.db() as db:
-            db.execute('INSERT INTO market_research_runs VALUES(?,?)', ('original', 'research-task'))
-            db.execute('INSERT INTO market_research_jobs VALUES(?,?)', ('research-task', json.dumps({'status': 'awaiting_input'})))
-        states = {r['id']: r['status'] for r in self.all_pages(origin='assistant-team')}
-        self.assertEqual(states, {'research': 'awaiting_input', 'continued': 'completed'})
-
     def test_old_list_apis_are_unchanged_after_new_reads(self):
-        self.agent('legacy'); self.skill('legacy'); self.team('legacy', ['legacy'])
+        self.agent('legacy'); self.skill('legacy')
         def legacy():
-            return [self.app.invoke(name, {}, 'test') for name in ('commerce_agent_list', 'commerce_extension_run_list', 'commerce_assistant_team_catalog')]
+            return [self.app.invoke(name, {}, 'test') for name in ('commerce_agent_list', 'commerce_extension_run_list')]
         before = legacy()
         self.all_pages(limit=1)
         self.assertEqual(legacy(), before)

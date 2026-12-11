@@ -20,7 +20,7 @@ def required_gate_ids(profile):
     if profile == 'full':
         gates.extend(['operating-control-browser', 'acceptance-index-browser', 'operating-loop-browser', 'catalog-library-browser',
                       'product-research-browser', 'ozon-wizard-browser', 'team-access-browser',
-                      'mobile-pwa-browser', 'model-evaluation-browser', 'fulfillment-browser',
+                      'model-evaluation-browser', 'fulfillment-browser',
                       'product-identity-browser', 'settlement-browser',
                       'message-delivery-browser', 'product-decision-browser',
                       'live-setup-browser', 'business-completion-browser',

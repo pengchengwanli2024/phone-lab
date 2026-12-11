@@ -102,7 +102,7 @@ def project(name, value):
                 'channels':[{**{key:row[key] for key in fields},'selected':row['binding']['selected'],
                              'mode':row['binding']['mode']} for row in value['channels']],
                 'configuration_is_not_authorization':True,'external_execution_allowed':False}
-    if name in ('commerce_project_memory_search','commerce_workspace_get','commerce_orders_list','commerce_products_list','commerce_store_workbench','commerce_skills_search','commerce_skills_get'):
+    if name in ('commerce_project_memory_search','commerce_workspace_get','commerce_orders_list','commerce_products_list','commerce_store_workbench'):
         from copilot.reads import projection
         return projection(name,value)
     if name=='commerce_live_status':

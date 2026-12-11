@@ -10,7 +10,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const out=path.resolve(process.env.QA_OUTPUT_DIR||path.join(root,'../.local/coordination/module-layout-20261116/browser'));
 const auditOnly=process.env.QA_AUDIT_ONLY==='1';
-const routes=['overview','store-ops','workspace','pilots','listing','research','insights','operations','workflow','orders','order-imports','products','restock','support','alerts','live','platforms','creative','intelligence','exposure','phones','tasks','organization','agent','skills','assistant-team','models','connections','team-access','memory'];
+const routes=['overview','store-ops','workspace','pilots','listing','research','insights','operations','workflow','orders','order-imports','products','restock','support','alerts','live','platforms','creative','intelligence','exposure','phones','tasks','organization','agent','skills','models','connections','team-access','memory'];
 const selectedRoutes=process.env.QA_ROUTES?process.env.QA_ROUTES.split(','):routes;
 const sizes=process.env.QA_WIDTHS?process.env.QA_WIDTHS.split(',').map(Number):[1440,1024,768,390,360];
 const themes=process.env.QA_THEMES?process.env.QA_THEMES.split(','):['light','dark'];

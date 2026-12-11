@@ -11,7 +11,7 @@ const surfaces={
   overview:['overview'],
   workspace:['pipeline','pilots','research','insights','decisions','workspace','operations','workflow','creative','listing','ozon-wizard'],
   'store-ops':['store-ops','alerts','orders','order-imports','finance','support','deliveries','products','restock','platforms','live'],
-  tasks:['tasks','organization','agent','operating-control','assistant-team'],
+  tasks:['tasks','organization','agent','operating-control'],
   intelligence:['intelligence','exposure'],
   skills:['skills','tools','models','routing','usage','acceptance','release','backup','connections','team-access','memory','phones'],
 };

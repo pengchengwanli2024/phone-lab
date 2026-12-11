@@ -4,12 +4,6 @@ export interface Calculation {
   price?: number; contribution: number | null; total_cost: number | null;
   contribution_rate: number | null; cost_breakdown?: Record<string, number>;
 }
-export interface Surface {
-  surface_id: string; task_id: string | null; revision: number; input: Input; result: Calculation | null;
-  binding?: { case_id: string; source_sha256: string; cost_revision: number; stale: boolean };
-  messages: import('@copilotkit/shared').A2UIOperation[];
-  updates: import('@copilotkit/shared').A2UIOperation[];
-}
 export interface Task {
   id: string; status: string; kind: string;
   input: { title?: string; organization_case?: string; [key: string]: unknown };
@@ -76,7 +70,7 @@ interface RunEventObserver {
   observe: (options: {
     api: (tool: string, args: object) => Promise<unknown>; thread: Thread; runId: string;
     pollMs?: number; eventThreadId?: string; eventRunId?: string;
-    onEvent?: (event: import('@ag-ui/client').BaseEvent) => void;
+    onEvent?: (event: { type: string; [key: string]: unknown }) => void;
     onComplete?: (thread: Thread) => void; onError?: (error: Error, thread?: Thread) => void;
   }) => () => void;
 }

@@ -15,7 +15,6 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from protocols.a2ui import validate_surface
 
 
 class CopilotTransport(unittest.TestCase):
@@ -85,34 +84,21 @@ class CopilotTransport(unittest.TestCase):
     def call(cls, name, arguments=None):
         return cls.http('/v1/invoke', {'tool': name, 'arguments': arguments or {}, 'client': 'test'})
 
-    @classmethod
-    def a2a(cls, method, params):
-        return cls.http('/a2a', {'jsonrpc': '2.0', 'id': 'synthetic-rpc', 'method': method, 'params': params})
-
-    def send(self, message_id, text, context_id=None):
-        message = {'kind': 'message', 'role': 'user', 'messageId': message_id,
-                   'parts': [{'kind': 'text', 'text': text}]}
-        if context_id is not None:
-            message['contextId'] = context_id
-        response = self.a2a('message/send', {'message': message})
-        self.assertNotIn('error', response)
-        return response['result']
-
-    def poll(self, ident, expected):
+    def poll_run(self, thread_id, run_id, expected):
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            result = self.a2a('tasks/get', {'id': ident})
-            self.assertNotIn('error', result)
-            task = result['result']
-            if task['status']['state'] in expected:
-                return task
-            self.assertNotIn(task['status']['state'], {'failed', 'rejected'})
+            thread = self.call('commerce_copilot_get', {'thread_id': thread_id})
+            run = next((t['run'] for t in thread['turns'] if t['run']['id'] == run_id), None)
+            if run and run['status'] in expected:
+                return run
+            if run:
+                self.assertNotIn(run['status'], {'failed'} - set(expected))
             time.sleep(.05)
-        self.fail('synthetic task completion deadline')
+        self.fail('synthetic run completion deadline')
 
-    def test_01_discovery_auth_and_host_origin(self):
-        rpc = {'jsonrpc': '2.0', 'id': 1, 'method': 'tasks/get', 'params': {'id': 'absent'}}
-        for path, data in [('/.well-known/agent-card.json', None), ('/a2a', rpc)]:
+    def test_01_auth_and_host_origin_rejection(self):
+        invoke = {'tool': 'commerce_status', 'arguments': {}, 'client': 'test'}
+        for path, data in [('/v1/health', None), ('/v1/invoke', invoke)]:
             for auth, headers, code in [(False, {}, 401), (True, {'Origin': 'https://hostile.example'}, 403),
                                         (True, {'Host': 'hostile.example'}, 403)]:
                 with self.subTest(route=path, status=code):
@@ -120,57 +106,48 @@ class CopilotTransport(unittest.TestCase):
                         self.http(path, data, auth=auth, headers=headers)
                     self.assertEqual(raised.exception.code, code)
                     raised.exception.close()
-        card = self.http('/.well-known/agent-card.json')
-        self.assertEqual(card['url'], self.origin + '/a2a')
-        self.assertEqual(card['protocolVersion'], '0.3.0')
-        self.assertEqual(card['preferredTransport'], 'JSONRPC')
-        self.assertEqual(card['securitySchemes']['localBearer'], {'type': 'http', 'scheme': 'bearer'})
-        self.assertTrue(card['security'])
-        self.assertFalse(card['capabilities']['streaming'])
-        self.assertFalse(card['capabilities']['pushNotifications'])
+        self.assertEqual(self.http('/v1/health')['status'], 'ready')
 
-    def test_02_http_idempotent_context_followup_and_surfaces(self):
+    def test_02_http_idempotent_context_followup_and_presentation(self):
         # Optional knowledge failure does not block discovery, send or runner reads.
         with self.assertRaises(urllib.error.HTTPError) as raised:
             self.call('commerce_knowledge_list')
         self.assertEqual(raised.exception.code, 400)
         raised.exception.close()
         self.assertEqual(self.call('commerce_status')['version'], '0.1.0')
-        task = self.send('http-first', 'Inspect current runtime')
-        self.assertEqual(self.send('http-first', 'Inspect current runtime')['id'], task['id'])
-        completed = self.poll(task['id'], {'completed'})
-        parts = completed['artifacts'][0]['parts']
-        self.assertEqual(parts[0]['kind'], 'text')
-        data = next(part['data'] for part in parts if part['kind'] == 'data')
-        self.assertEqual(data['a2uiVersion'], '0.8')
-        self.assertTrue(validate_surface(data['messages']))
-        followup = self.send('http-followup', 'Explain the previous evidence', task['contextId'])
-        self.assertNotEqual(followup['id'], task['id'])
-        self.assertEqual(followup['contextId'], task['contextId'])
-        self.poll(followup['id'], {'completed'})
-        self.assertEqual(self.send('http-first', 'Inspect current runtime')['id'], task['id'])
-        thread = self.call('commerce_copilot_get', {'thread_id': task['contextId']})
+        opened = self.call('commerce_copilot_open', {'context': {'module': 'overview', 'demo': True}, 'idempotency_key': 'http-thread'})
+        first = self.call('commerce_copilot_send', {'thread_id': opened['id'], 'context_sha256': opened['context_sha256'], 'message': 'Inspect current runtime', 'idempotency_key': 'http-first'})
+        run_id = first['latest_run']['id']
+        replay = self.call('commerce_copilot_send', {'thread_id': opened['id'], 'context_sha256': opened['context_sha256'], 'message': 'Inspect current runtime', 'idempotency_key': 'http-first'})
+        self.assertEqual(replay['latest_run']['id'], run_id)
+        completed = self.poll_run(opened['id'], run_id, {'completed'})
+        self.assertEqual(completed['presentation']['schema'], 'commerce-generative-surface-v1')
+        followup = self.call('commerce_copilot_send', {'thread_id': opened['id'], 'context_sha256': opened['context_sha256'], 'message': 'Explain the previous evidence', 'idempotency_key': 'http-followup'})
+        followup_id = followup['latest_run']['id']
+        self.assertNotEqual(followup_id, run_id)
+        self.poll_run(opened['id'], followup_id, {'completed'})
+        thread = self.call('commerce_copilot_get', {'thread_id': opened['id']})
         self.assertEqual(len(thread['turns']), 2)
-        self.assertEqual({t['run']['id'] for t in thread['turns']}, {task['id'], followup['id']})
+        self.assertEqual({t['run']['id'] for t in thread['turns']}, {run_id, followup_id})
         changed = self.call('commerce_copilot_context', {'thread_id': thread['id'],
             'expected_context_sha256': thread['context_sha256'], 'context': {'module': 'products', 'demo': True}})
         self.assertNotEqual(changed['context_sha256'], thread['context_sha256'])
-        self.assertEqual(self.send('http-first', 'Inspect current runtime')['id'], task['id'])
         self.assertEqual(self.call('commerce_copilot_get', {'thread_id': thread['id']})['total_turns'], 2)
 
     def test_03_cancel_running_and_reconstruct_server(self):
-        task = self.send('http-slow', 'slow synthetic cancellable request')
-        self.poll(task['id'], {'working'})
-        canceled = self.a2a('tasks/cancel', {'id': task['id']})
-        self.assertNotIn('error', canceled)
-        self.poll(task['id'], {'canceled'})
+        opened = self.call('commerce_copilot_open', {'context': {'module': 'overview', 'demo': True}, 'idempotency_key': 'http-cancel-thread'})
+        sent = self.call('commerce_copilot_send', {'thread_id': opened['id'], 'context_sha256': opened['context_sha256'], 'message': 'slow synthetic cancellable request', 'idempotency_key': 'http-slow'})
+        run_id = sent['latest_run']['id']
+        self.poll_run(opened['id'], run_id, {'running'})
+        self.call('commerce_copilot_cancel', {'thread_id': opened['id'], 'run_id': run_id})
+        self.poll_run(opened['id'], run_id, {'cancelled'})
         self.stop_server()
         self.start_server()
-        restored = self.a2a('tasks/get', {'id': task['id']})['result']
-        self.assertEqual(restored['status']['state'], 'canceled')
-        self.assertEqual(restored['contextId'], task['contextId'])
-        self.assertEqual(self.send('http-slow', 'slow synthetic cancellable request')['id'], task['id'])
-        self.assertEqual(len(self.call('commerce_copilot_get', {'thread_id': task['contextId']})['turns']), 1)
+        restored = self.call('commerce_copilot_get', {'thread_id': opened['id']})
+        self.assertEqual(restored['latest_run']['status'], 'cancelled')
+        self.assertEqual(len(restored['turns']), 1)
+        replay = self.call('commerce_copilot_send', {'thread_id': opened['id'], 'context_sha256': opened['context_sha256'], 'message': 'slow synthetic cancellable request', 'idempotency_key': 'http-slow'})
+        self.assertEqual(replay['latest_run']['id'], run_id)
 
     def rpc(self, process, method, params=None):
         request = {'jsonrpc': '2.0', 'id': 'acceptance', 'method': method, 'params': params or {}}
@@ -198,11 +175,11 @@ class CopilotTransport(unittest.TestCase):
         queue = self.call('commerce_copilot_followup_change', {'thread_id':thread['id'], 'item_id':item['id'], 'expected_revision':queue['revision'], 'operation':'cancel'})
         self.assertEqual(queue['items'][0]['status'], 'cancelled')
         self.call('commerce_copilot_cancel', {'thread_id':thread['id'],'run_id':sent['latest_run']['id']})
-        self.poll(sent['latest_run']['id'], {'canceled'})
+        self.poll_run(thread['id'], sent['latest_run']['id'], {'cancelled'})
         unknown = self.call('commerce_copilot_send', {'thread_id':thread['id'], 'context_sha256':thread['context_sha256'], 'message':'unknown synthetic response', 'idempotency_key':'unknown-queue'})
         queue = self.call('commerce_copilot_followup_add', {**binding, 'after_run_id':unknown['latest_run']['id'], 'message':'Inspect scoped evidence after uncertainty', 'idempotency_key':'after-unknown'})
-        outcome = self.poll(unknown['latest_run']['id'], {'failed'})
-        self.assertEqual(outcome['metadata']['commerce']['runStatus'], 'unknown')
+        outcome = self.poll_run(thread['id'], unknown['latest_run']['id'], {'unknown'})
+        self.assertEqual(outcome['status'], 'unknown')
         queue = self.call('commerce_copilot_followup_list', {'thread_id':thread['id']})
         self.assertTrue(queue['paused'])
         self.assertEqual(self.call('commerce_copilot_get', {'thread_id':thread['id']})['total_turns'], 2)
@@ -254,7 +231,7 @@ class CopilotTransport(unittest.TestCase):
                     'idempotency_key': 'client-turn-' + str(index)})
                 ident = sent['latest_run']['id']
                 run_ids.append(ident)
-                self.poll(ident, {'completed'})
+                self.poll_run(thread['id'], ident, {'completed'})
             for process in clients:
                 shared = self.mcp_call(process, 'commerce_copilot_get', {'thread_id': thread['id']})
                 self.assertEqual([t['run']['id'] for t in shared['turns']], run_ids)
@@ -303,9 +280,9 @@ if __name__ == '__main__':
         'provider': 'synthetic-no-network', 'transports': ['HTTP', 'stdio MCP'],
         'stdio_client_labels': ['codex', 'hermes', 'harness'],
         'installed_host_compatibility_verified': False, 'external_writes': False,
-        'checks': ['authenticated discovery and RPC', 'host/origin rejection', 'idempotent message identity',
-            'completed synthetic artifacts with valid A2UI', 'context followup and frozen-context replay', 'running cancellation',
+        'checks': ['authenticated HTTP invoke', 'host/origin rejection', 'idempotent message identity',
+            'completed synthetic presentation', 'context followup and frozen-context replay', 'running cancellation',
             'server reconstruction persistence', 'three stdio clients share thread/run state',
-            'seven copilot tool annotations', 'optional knowledge failure isolation', 'report scope filters']},
+            'copilot tool annotations', 'optional knowledge failure isolation', 'report scope filters']},
         ensure_ascii=False, indent=2) + '\n')
     sys.exit(0 if result.wasSuccessful() else 1)

@@ -129,9 +129,9 @@ try{
   for(let i=0;i<100;i++){if(await feval(`!!document.querySelector('#copilot-message')`))break;await delay(60)}
   assert.ok(await feval(`!!document.querySelector('#copilot-message')`),'global copilot through native iframe');
   await feval(`document.querySelector('#copilot-message').value='请核对当前工作需要哪些资料';document.querySelector('#copilot-message').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-copilot-action="send"]').click()`);
-  for(let i=0;i<120;i++){if(await feval(`!!document.querySelector('[data-copilot-answer]')`))break;await delay(80)}
-  assert.ok(await feval(`!!document.querySelector('[data-copilot-answer]')`),'generated missing-data form through native bridge');
-  await feval(`document.querySelector('[data-copilot-answer]').value='USD 12.8，合成验收';document.querySelector('[data-copilot-answer]').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-copilot-action="use-answers"]').click();document.querySelector('[data-copilot-action="send"]').click()`);
+  for(let i=0;i<120;i++){if(await feval(`!!document.querySelector('[data-copilot-action="reply"]')`))break;await delay(80)}
+  assert.ok(await feval(`!!document.querySelector('[data-copilot-action="reply"]')`),'missing-data follow-up prompt through native bridge');
+  await feval(`document.querySelector('#copilot-message').value='USD 12.8，合成验收';document.querySelector('#copilot-message').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-copilot-action="send"]').click()`);
   for(let i=0;i<120;i++){if(await feval(`document.querySelectorAll('.copilot-user').length===2&&document.querySelector('#copilot-log').textContent.includes('已返回')`))break;await delay(80)}
   assert.equal(await feval(`document.querySelectorAll('.copilot-user').length`),2,'native multi-turn shared conversation');
   assert.ok(await feval(`document.querySelector('#copilot-log').textContent.includes('已返回')`),'native model stub response');

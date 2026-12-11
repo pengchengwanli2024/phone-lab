@@ -57,7 +57,7 @@ export function StoreWorkbench({demo,active,navigate,onThread,onResearch,onListi
   function linkedCatalog(value:StoreScopeCatalog){setCatalog(value);if(storeScope!=='all'&&storeScope!=='unassigned'&&value.mapping[storeScope]&&value.mapping[storeScope]!==storeScope)chooseScope(value.mapping[storeScope]);else{void load().then(generation=>{if(generation!==null)return loadDirectory(0,generation);});}}
   async function openAttention(id:string){const generation=epoch.current;setWorking(id);setError('');
     try{const target=await readAttentionTarget(api,id);if(generation!==epoch.current)return;
-      if(target.type==='thread')onThread(target.id);else if(target.type==='research')onResearch(target.id);else if(target.type==='followup')setFollowup(target.id);else navigate('old:agent',target.id);}
+      if(target.type==='thread')onThread(target.id);else if(target.type==='research')onResearch(target.id);else if(target.type==='followup')setFollowup(target.id);else navigate('agent',target.id);}
     catch(e){if(generation===epoch.current)setError(errorText(e));}finally{if(generation===epoch.current)setWorking('');}
   }
   async function acknowledge(alert:OpsAlert,live:boolean){const generation=epoch.current;setWorking(alert.id);setError('');
@@ -105,6 +105,6 @@ export function StoreWorkbench({demo,active,navigate,onThread,onResearch,onListi
       </Panel>}</aside>}</div>
     </>}
     {evidence&&<OperatingAlertEvidence row={evidence} demo={demo} close={()=>setEvidenceKey('')} refresh={()=>void load()} changed={alertChanged} onOriginal={()=>{setEvidenceKey('');navigate('alerts');}}/>}
-    {followup!==null&&<Followups demo={demo} followupId={followup} close={()=>setFollowup(null)} changed={()=>void load()} openOriginal={action=>{setFollowup(null);if(action.type==='thread')onThread(action.id);else if(action.type==='research')onResearch(action.id);else navigate(action.type==='tasks'?'tasks':'old:agent',action.id);}}/>}
+    {followup!==null&&<Followups demo={demo} followupId={followup} close={()=>setFollowup(null)} changed={()=>void load()} openOriginal={action=>{setFollowup(null);if(action.type==='thread')onThread(action.id);else if(action.type==='research')onResearch(action.id);else navigate(action.type==='tasks'?'tasks':'agent',action.id);}}/>}
   </div>;
 }

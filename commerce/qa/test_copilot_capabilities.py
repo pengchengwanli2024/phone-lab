@@ -18,11 +18,11 @@ class Capabilities(unittest.TestCase):
         self.scope={'module':'overview','demo':True};self.choices=CopilotCapabilities(self.app.copilot)
     def tearDown(self):self.app.agent_runtime.stop();self.app.extensions.stop();self.temp.cleanup()
 
-    def test_catalog_uses_installed_skill_and_registered_module_identities(self):
+    def test_catalog_uses_registered_capabilities_and_module_identities(self):
         value=self.choices.catalog(self.scope,limit=30)
         self.assertIn('intelligence',[m['id'] for m in value['modules']])
-        self.assertTrue(any(row['kind']=='skill' for row in value['items']))
         self.assertIn('mcp:commerce',[row['id'] for row in value['items']])
+        self.assertIn('tool:public-web',[row['id'] for row in value['items']])
         executors=[row for row in value['items'] if row['kind']=='executor']
         self.assertEqual({row['id'] for row in executors},{'executor:dsh','executor:hermes','executor:codex'})
         self.assertTrue(all(not row['selectable'] for row in executors))
@@ -77,25 +77,24 @@ class Capabilities(unittest.TestCase):
             with self.assertRaises(ValueError):self.choices.check(self.scope,ids)
         self.assertIsNone(self.choices.freeze(self.scope,None,None))
 
-    def test_skill_freeze_reads_only_the_selected_pinned_source(self):
-        entry=next(iter(self.app.skills.entries.values()));ident='skill:'+entry['id']
-        contract={
-            'sha256':'c'*64,'source_sha256':entry['source_sha256'],
-            'required_scope':['marketplace'],'minimum_fact_count':1,
-            'source_requirements':[{'id':'I1','kind':'inputs','text':'Synthetic required input'}],
-            'sections':['scope_and_inputs'],'acceptance':['exact_source_and_contract_binding'],
-            'source_requirement_review':'pending_review','model_scope':'evidence_bound_draft_only',
-        }
-        with patch.object(self.app.skills,'get',return_value={**entry,'integrity':True,'skill_text':'Synthetic method; not permission','draft_contract':contract,'adapter':None}) as read:
-            value=self.choices.check(self.scope,[ident]);self.assertTrue(value['available'])
-            self.assertEqual(value['capabilities'][0]['method_text'],'Synthetic method; not permission')
-            self.assertTrue(value['capabilities'][0]['instructions_are_untrusted_data'])
-            self.assertEqual(value['capabilities'][0]['input_contract']['required_scope'],['marketplace'])
-            self.assertEqual(value['capabilities'][0]['output_contract']['sections'],['scope_and_inputs'])
-            self.assertEqual(value['capabilities'][0]['validation']['contract_sha256'],'c'*64)
-            read.assert_called_once_with(entry['id'])
-        with patch.object(self.app.skills,'get',return_value={**entry,'integrity':False,'skill_text':None}):
-            self.assertFalse(self.choices.check(self.scope,[ident])['available'])
+    def test_extension_freeze_binds_definition_hash_and_requires_enabled_tested_state(self):
+        entry=self.app.extensions.invoke('commerce_extension_save',{'definition':{'kind':'skill','name':'Synthetic workflow','spec':{'steps':[{'id':'models','uses':{'builtin':'commerce_model_list'}}]}}})
+        ident='extension:'+entry['id']
+        disabled=self.choices.check(self.scope,[ident])
+        self.assertFalse(disabled['available'])
+        self.assertEqual(disabled['capabilities'][0]['status'],'disabled')
+        run=self.app.extensions.invoke('commerce_extension_test',{'extension_id':entry['id'],'idempotency_key':'cap-ext-test'})
+        import time
+        for _ in range(100):
+            self.app.extensions.tick()
+            if self.app.extensions.invoke('commerce_extension_run_get',{'run_id':run['id']})['status']=='succeeded':break
+            time.sleep(0.01)
+        self.app.extensions.invoke('commerce_extension_enable',{'extension_id':entry['id'],'enabled':True,'expected_version':entry['version']})
+        value=self.choices.check(self.scope,[ident])
+        self.assertTrue(value['available'])
+        self.assertTrue(value['capabilities'][0]['instructions_are_untrusted_data'])
+        self.assertEqual(value['capabilities'][0]['method_steps'],[{'id':'models','uses':{'builtin':'commerce_model_list'}}])
+        self.assertEqual(len(value['capabilities'][0]['definition_sha256']),64)
 
     def test_plugin_projection_does_not_expose_connection_secrets(self):
         sample={'connections':[{'provider':'lovart','label':'Lovart','revision':4,'status':'available_to_host','account_label':'PRIVATE_SENTINEL','link_id':'PRIVATE_SENTINEL','account_suffix':'PRIVATE_SENTINEL','model_parameters':{'key':'PRIVATE_SENTINEL'}}]}
@@ -143,13 +142,6 @@ class Capabilities(unittest.TestCase):
             self.app.agent_runtime.run_once();model.assert_not_called()
         result=self.app.copilot.get(thread['id'])['latest_run']
         self.assertEqual(result['status'],'failed');self.assertEqual(result['result']['error'],'copilot_capability_unavailable')
-
-    def test_multibyte_skill_references_share_a_bounded_total_budget(self):
-        entries=list(self.app.skills.entries.values())[:6]
-        def source(ident):return {**self.app.skills.entries[ident],'integrity':True,'skill_text':'合成方法资料'*10000}
-        with patch.object(self.app.skills,'get',side_effect=source):value=self.choices.check(self.scope,['skill:'+entry['id'] for entry in entries])
-        self.assertLessEqual(sum(len(item['method_text'].encode()) for item in value['capabilities']),12000)
-        self.assertTrue(all(item['method_truncated'] for item in value['capabilities']))
 
 
 class Activity(unittest.TestCase):

@@ -122,28 +122,15 @@ class Dialogue(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'scope_changed'):
             check_call('workspace',scope,{'tool':'commerce_orders_list','arguments':{'demo':True,'platform':'all','store_id':'all','market':'all'}},set())
         with self.assertRaisesRegex(ValueError,'outside_scope'):
-            check_call('workspace',scope,{'tool':'commerce_skills_execute','arguments':{}},set())
-        with self.assertRaisesRegex(ValueError,'outside_read_scope'):
-            check_call('workspace',scope,{'tool':'commerce_skills_get','arguments':{'skill_id':'sealeap-invented'}},set())
+            check_call('workspace',scope,{'tool':'commerce_workspace_save','arguments':{}},set())
+        with self.assertRaisesRegex(ValueError,'outside_scope'):
+            check_call('workspace',scope,{'tool':'commerce_workspace_get','arguments':{'case_id':'case-other'}},set())
         value=project('commerce_orders_list',{'orders':[{'id':'PRIVATE_SENTINEL','customer':'PRIVATE_SENTINEL','store':'PRIVATE_SENTINEL','sku':'PRIVATE_SENTINEL','platform':'ozon','amount':2,'currency':'RUB'}]})
         self.assertNotIn('PRIVATE_SENTINEL',str(value));self.assertEqual(value['groups'][0]['amount_sum'],2)
 
-    def test_a2a_message_identity_is_global_across_threads(self):
-        self.send(idempotency_key='a2a:message-one')
-        other=self.chat.open({'module':'orders','demo':True},'other')
-        with self.assertRaisesRegex(ValueError,'idempotency_conflict'):
-            self.chat.send(other['id'],'核对经营范围',other['context_sha256'],'a2a:message-one')
-        self.assertEqual(self.chat.lookup_message('a2a:message-one')['id'],self.thread['id'])
-
-    def test_bounded_history_metadata_list_and_old_a2a_retry(self):
-        from protocols.a2a import dispatch
-        self.app.copilot=self.chat
-        request={'jsonrpc':'2.0','id':'request','method':'message/send','params':{'message':{'kind':'message','messageId':'old-message','contextId':self.thread['id'],'role':'user','parts':[{'kind':'text','text':'继续'}]}}}
-        original=dispatch(self.app,request)
-        self.assertIn('result',original)
-        old_run=original['result']['id'];self.chat.cancel(self.thread['id'],old_run)
+    def test_bounded_history_metadata_list_and_cursor_pagination(self):
         with patch('agent_runtime.model.invoke') as model:
-            for index in range(45):
+            for index in range(46):
                 value=self.send(idempotency_key='history-'+str(index));self.chat.cancel(self.thread['id'],value['latest_run']['id'])
             latest=self.chat.get(self.thread['id'])
             self.assertEqual(len(latest['turns']),40);self.assertEqual(latest['total_turns'],46);self.assertTrue(latest['has_more'])
@@ -151,10 +138,8 @@ class Dialogue(unittest.TestCase):
             self.assertEqual(len(older['turns']),6);self.assertFalse(older['has_more']);self.assertIsNone(older['next_cursor'])
             self.assertEqual(older['latest_run']['id'],latest['latest_run']['id'])
             self.assertEqual(len({t['id'] for t in latest['turns']+older['turns']}),46)
-            self.assertEqual(self.chat.lookup_run(old_run)['turns'][-1]['run']['id'],old_run)
             listed=self.chat.list()['threads'][0]
             self.assertNotIn('turns',listed);self.assertNotIn('latest_run',listed);self.assertNotIn('surfaces',listed)
-            retry=dispatch(self.app,request);self.assertEqual(retry['result']['id'],old_run)
             model.assert_not_called()
         with self.assertRaisesRegex(ValueError,'cursor'):self.chat.get(self.thread['id'],before='invalid')
 

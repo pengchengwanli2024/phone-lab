@@ -39,9 +39,9 @@ async function settle(f,value,request=f.requests.at(-1)){request.resolve(value);
 test('history uses the new paged tool and every original source keeps its exact detail destination',async()=>{
   const f=fixture();assert.equal(f.requests.length,1);assert.equal(f.requests[0].tool,'commerce_execution_history');
   assert.equal(f.requests[0].args.limit,30);assert.equal('cursor' in f.requests[0].args,false);
-  await settle(f,page([record('agent','same'),record('skills','same',{status:'succeeded',version:1}),record('assistant-team','same',{at:null,status:null,title:null})]));
+  await settle(f,page([record('agent','same'),record('skills','same',{status:'succeeded',version:1}),record('agent','unrecorded',{at:null,status:null,title:null})]));
   for(const button of f.nodes().filter(n=>n.type==='button'&&f.text(n)==='查看原记录'))button.props.onClick();
-  assert.deepEqual(f.navigations,[['agent','same'],['skills','same'],['assistant-team','same']]);
+  assert.deepEqual(f.navigations,[['agent','same'],['skills','same'],['agent','unrecorded']]);
   assert.match(f.text(),/completed/);assert.match(f.text(),/succeeded/);assert.match(f.text(),/时间未记录/);assert.match(f.text(),/状态未记录/);assert.match(f.text(),/标题未记录/);
   assert.ok(f.nodes().some(n=>n.type==='tr'&&n.key==='skills:same'));
 });
@@ -72,10 +72,10 @@ test('explicitly applying source, keyword and raw status filters restarts at pag
   const f=fixture();await settle(f,page([record('agent','first')],'cursor-two'));
   f.button('下一页记录').props.onClick();await settle(f,page([record('agent','second')]));
   f.nodes().find(n=>n.type==='input'&&n.props.type==='search').props.onChange({target:{value:'合成原问题'}});
-  f.nodes().find(n=>n.type==='select').props.onChange({target:{value:'assistant-team'}});
+  f.nodes().find(n=>n.type==='select').props.onChange({target:{value:'skills'}});
   f.nodes().find(n=>n.type==='input'&&n.props.list).props.onChange({target:{value:'awaiting_input'}});f.render();
   f.nodes().find(n=>n.type==='form').props.onSubmit({preventDefault(){}});
-  const request=f.requests.at(-1);assert.deepEqual(JSON.parse(JSON.stringify(request.args)),{query:'合成原问题',origin:'assistant-team',status:'awaiting_input',limit:30});
+  const request=f.requests.at(-1);assert.deepEqual(JSON.parse(JSON.stringify(request.args)),{query:'合成原问题',origin:'skills',status:'awaiting_input',limit:30});
   request.reject(Error('execution_history_invalid_query'));await flush();f.render();
   assert.match(f.text(),/筛选格式不正确/);assert.match(f.text(),/第 2 页/);assert.match(f.text(),/合成 second/);
   assert.equal(f.nodes().find(n=>n.type==='input'&&n.props.list).props.value,'awaiting_input');

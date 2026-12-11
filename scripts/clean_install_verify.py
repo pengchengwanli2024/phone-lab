@@ -22,13 +22,11 @@ SOURCE_FILES = (
     'commerce/workbench/map/package.json',
     'commerce/workbench/map/package-lock.json',
     'commerce/requirements.txt',
-    'commerce/a2ui/requirements.txt',
     'scripts/clean_install_verify.py',
 )
 NODE_WORKBENCH = (
     'react',
     'react-dom',
-    '@copilotkit/react-core',
     'esbuild',
     'typescript',
 )
@@ -158,7 +156,6 @@ def verify(root, *, allow_network, output, wheelhouse=None):
         for relative in (
             'commerce/workbench',
             'commerce/workbench/map',
-            'commerce/a2ui',
         ):
             (work / relative).mkdir(parents=True, exist_ok=True)
         for relative in (
@@ -167,7 +164,6 @@ def verify(root, *, allow_network, output, wheelhouse=None):
             'commerce/workbench/map/package.json',
             'commerce/workbench/map/package-lock.json',
             'commerce/requirements.txt',
-            'commerce/a2ui/requirements.txt',
         ):
             shutil.copyfile(root / relative, work / relative)
         env = {

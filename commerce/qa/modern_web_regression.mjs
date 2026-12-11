@@ -143,22 +143,22 @@ try{
   assert.equal(await earlyPage.locator('#commerce-embedded-legacy').count(),0,'The application can render before deferred inline data arrives');
   assert.equal(await earlyPage.evaluate(()=>document.readyState),'loading');
   releaseTail();await earlyPage.waitForLoadState('domcontentloaded');
-  await earlyPage.locator('.r-search').click();await earlyPage.getByRole('dialog').getByRole('searchbox').fill('connections');
-  await earlyPage.getByRole('dialog').locator('[data-finder-route="connections"]').click();
-  await earlyPage.frameLocator('iframe[title="专业业务模块"]').locator('.connections-root').waitFor();
+  await earlyPage.locator('.r-search').click();await earlyPage.getByRole('dialog').getByRole('searchbox').fill('creative');
+  await earlyPage.getByRole('dialog').locator('[data-finder-route="creative"]').click();
+  await earlyPage.frameLocator('iframe[title="专业业务模块"]').locator('.app[data-workspace-tab="creative"][data-view-ready="true"]').waitFor();
   result.checks.push({kind:'progressiveInline',paintBeforeData:true,legacyDecodedAfterData:true});
  }finally{releaseTail?.();await earlyContext.close();gate.closeAllConnections();await new Promise(resolve=>gate.close(resolve));}
  const alertPage=await context.newPage();
  await alertPage.goto(origin+'/workspace?tab=alerts&demo=false');
- const alertFrame=alertPage.frameLocator('iframe[title="专业业务模块"]');
- await alertFrame.locator('.app[data-workspace-tab="alerts"][data-view-ready="true"]').waitFor();
- const orderLink=alertFrame.getByRole('button',{name:'查看关联订单',exact:true}).first();
+ await alertPage.locator('.r-app[data-module="alerts"] .live-alerts').waitFor();
+ assert.equal(await alertPage.locator('iframe[title="专业业务模块"]').count(),0,'Native alerts page renders without legacy iframe');
+ const orderLink=alertPage.locator('.live-alerts').getByRole('button',{name:'查看关联订单',exact:true}).first();
  assert.equal(await orderLink.count(),1,'A specific order alert must expose its related order');
  const orderRequests=[];alertPage.on('request',r=>{if(r.url().endsWith('/v1/invoke'))orderRequests.push(r.postDataJSON().tool)});
  for(const width of [1440,390]){
   await alertPage.setViewportSize({width,height:width===1440?900:844});
   await alertPage.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-  await orderLink.click();const originalOrder=alertFrame.getByRole('dialog');
+  await orderLink.click();const originalOrder=alertPage.getByRole('dialog');
   await originalOrder.getByRole('heading',{name:'订单详情 · SYN-1',exact:true}).waitFor();
   assert.match(await originalOrder.innerText(),/平台只读快照/);
   assert.ok(await originalOrder.getByRole('button',{name:'核对经营快照',exact:true}).isVisible());
@@ -167,10 +167,10 @@ try{
  }
  const wrongSource=async route=>{const call=route.request().postDataJSON();if(call?.tool!=='commerce_orders_list')return route.continue();const response=await route.fetch(),data=await response.json();for(const order of data.orders)order.source_sha256='0'.repeat(64);return route.fulfill({response,json:data})};
  await alertPage.route('**/v1/invoke',wrongSource);await orderLink.click();
- await alertFrame.locator('.live-alerts').getByText('读取未完成：提醒来源已变化或订单范围不匹配，请刷新提醒后重新核对。',{exact:true}).waitFor();
- assert.equal(await alertFrame.getByRole('dialog').count(),0,'A changed snapshot cannot open another order');
+ await alertPage.locator('.live-alerts').getByText('读取未完成：提醒来源已变化或订单范围不匹配，请刷新提醒后重新核对。',{exact:true}).waitFor();
+ assert.equal(await alertPage.getByRole('dialog').count(),0,'A changed snapshot cannot open another order');
  await alertPage.unroute('**/v1/invoke',wrongSource);await orderLink.click();
- await alertFrame.getByRole('dialog').getByRole('heading',{name:'订单详情 · SYN-1',exact:true}).waitFor();
+ await alertPage.getByRole('dialog').getByRole('heading',{name:'订单详情 · SYN-1',exact:true}).waitFor();
  assert.equal(orderRequests.some(t=>/commerce_(live_sync|copilot_send|task_create|.*submit)/.test(t)),false,'Related-order navigation stays read-only');
  result.checks.push({kind:'alertOrderContext',widths:[1440,390],changedSourceRejected:true,recovered:true,mutations:0});
  await alertPage.close();
@@ -368,60 +368,58 @@ try{
  const extensionName='Synthetic package lifecycle plugin';
  await page.goto(origin+'/workspace?tab=skills&demo=true');
  await page.locator('.r-app[data-module="skills"]').waitFor();
- const extensionFrame=page.frameLocator('iframe[title="专业业务模块"]');
- await extensionFrame.locator('.app[data-workspace-tab="skills"][data-view-ready="true"]').waitFor();
- await extensionFrame.getByRole('button',{name:'我的能力与自动化',exact:true}).click();
- await extensionFrame.locator('.extension-workspace').waitFor();
+ assert.equal(await page.locator('iframe[title="专业业务模块"]').count(),0,'Native skills page renders without legacy iframe');
+ await page.getByRole('button',{name:'我的能力与自动化',exact:true}).click();
+ const extRoot=page.locator('.extension-workspace');
+ await extRoot.waitFor();
  const extensionDocument=JSON.stringify({schema:'commerce-extension-package-v1',definition:{kind:'plugin',name:extensionName,spec:{transport:'builtin',tool:'commerce_runtime_status',effect:'read'}},provenance:{license:'MIT',license_url:'https://spdx.org/licenses/MIT.html'}});
- await extensionFrame.locator('#extension-import-file').setInputFiles({name:'synthetic-extension.json',mimeType:'application/json',buffer:Buffer.from(extensionDocument)});
- await extensionFrame.getByRole('heading',{name:'导入前包预览',exact:true}).waitFor();
- const previewText=await extensionFrame.locator('.extension-workspace').innerText();
+ await extRoot.locator('#extension-import-file').setInputFiles({name:'synthetic-extension.json',mimeType:'application/json',buffer:Buffer.from(extensionDocument)});
+ await extRoot.getByRole('heading',{name:'导入前包预览',exact:true}).waitFor();
+ const previewText=await extRoot.innerText();
  assert.match(previewText,/可导入停用版本/);assert.match(previewText,/许可已声明 · 待人工审阅/);assert.match(previewText,/MIT/);assert.match(previewText,/commerce_runtime_status/);assert.match(previewText,/导入只创建停用版本/);
  assert.equal((await invoke('commerce_extension_list',{})).items.some(item=>item.name===extensionName),false,'A package preview must not write the registry');
  await page.screenshot({path:path.join(out,'extension-package-preview-1440-light.png'),fullPage:false});
- await extensionFrame.getByRole('button',{name:'确认导入停用版本',exact:true}).click();
- await extensionFrame.getByText('已按预览内容导入为未启用版本。请核对依赖并完成测试。',{exact:true}).waitFor();
+ await extRoot.getByRole('button',{name:'确认导入停用版本',exact:true}).click();
+ await extRoot.getByText('已按预览内容导入为未启用版本。请核对依赖并完成测试。',{exact:true}).waitFor();
  const importedExtension=(await invoke('commerce_extension_list',{})).items.find(item=>item.name===extensionName);
  assert.ok(importedExtension,'The explicit confirmation must create the imported version');assert.equal(importedExtension.enabled,false);assert.equal(importedExtension.test_status,'not_tested');
  await page.setViewportSize({width:390,height:844});await page.locator('#react-theme').selectOption('dark');
- await extensionFrame.getByText(extensionName,{exact:true}).waitFor();
+ await extRoot.getByText(extensionName,{exact:true}).waitFor();
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  const extensionWidth=await page.evaluate(()=>({page:document.documentElement.scrollWidth,viewport:innerWidth}));
- const extensionFrameWidth=await extensionFrame.locator('html').evaluate(element=>({scrollWidth:element.scrollWidth,clientWidth:element.clientWidth}));
  assert.ok(extensionWidth.page<=extensionWidth.viewport+1,'Extension package page has no page-level horizontal overflow');
- assert.ok(extensionFrameWidth.scrollWidth<=extensionFrameWidth.clientWidth+1,'Extension package workspace has no iframe horizontal overflow');
  await page.screenshot({path:path.join(out,'extension-package-imported-390-dark.png'),fullPage:false});
  result.checks.push({kind:'extensionPackageLifecycle',previewReadOnly:true,licenseDeclared:true,licenseReviewed:false,requiredConfirmation:true,importedEnabled:false,testStatus:'not_tested',widths:[1440,390],pageOverflow:false,iframeOverflow:false,externalActions:false});
  await page.setViewportSize({width:1440,height:960});await page.locator('#react-theme').selectOption('light');
  const workflowName='Synthetic typed workflow lifecycle';
- await extensionFrame.getByRole('button',{name:'工作流',exact:true}).click();
- await extensionFrame.getByRole('button',{name:'新建工作流',exact:true}).click();
- await extensionFrame.getByLabel('名称',{exact:true}).fill(workflowName);
- await extensionFrame.locator('[data-extension-field="output"]').fill('{"$ref":"steps.status"}');
- await extensionFrame.getByRole('button',{name:'保存草稿',exact:true}).click();
- await extensionFrame.getByText('已保存新版本，当前保持停用。请测试后启用。',{exact:true}).waitFor();
+ await extRoot.getByRole('button',{name:'工作流',exact:true}).click();
+ await extRoot.getByRole('button',{name:'新建工作流',exact:true}).click();
+ await extRoot.getByLabel('名称',{exact:true}).fill(workflowName);
+ await extRoot.locator('[data-extension-field="output"]').fill('{"$ref":"steps.status"}');
+ await extRoot.getByRole('button',{name:'保存草稿',exact:true}).click();
+ await extRoot.getByText('已保存新版本，当前保持停用。请测试后启用。',{exact:true}).waitFor();
  let workflow=(await invoke('commerce_extension_list',{kind:'workflow'})).items.find(item=>item.name===workflowName);
  assert.ok(workflow);assert.equal(workflow.enabled,false);assert.equal(workflow.test_status,'not_tested');
- assert.equal(await extensionFrame.getByRole('button',{name:'运行当前版本',exact:true}).isDisabled(),true,'A draft workflow cannot run before testing and enabling');
+ assert.equal(await extRoot.getByRole('button',{name:'运行当前版本',exact:true}).isDisabled(),true,'A draft workflow cannot run before testing and enabling');
  const testResponse=page.waitForResponse(response=>response.url().endsWith('/v1/invoke')&&response.request().postDataJSON()?.tool==='commerce_extension_test');
- await extensionFrame.getByRole('button',{name:'执行只读测试',exact:true}).click();
+ await extRoot.getByRole('button',{name:'执行只读测试',exact:true}).click();
  const testRun=await (await testResponse).json();
  let testState;
  for(let index=0;index<120;index++){testState=await invoke('commerce_extension_run_get',{run_id:testRun.id});if(['succeeded','failed','cancelled','unknown','interrupted'].includes(testState.status))break;await page.waitForTimeout(100)}
  const runtimeState=(await invoke('commerce_runtime_status')).capability_runtime;
  assert.equal(testState.status,'succeeded','The real shared extension task must reach a successful read-only test terminal state: '+JSON.stringify({run:testState,runtime:runtimeState}));
- const workflowResult=extensionFrame.getByLabel('扩展任务结果');await workflowResult.waitFor();
+ const workflowResult=extRoot.getByLabel('扩展任务结果');await workflowResult.waitFor();
  await workflowResult.getByText(/运行详情 · 已完成/).waitFor();
  const testedResult=await workflowResult.innerText();assert.match(testedResult,/定义 v1/);assert.match(testedResult,/只读测试/);assert.match(testedResult,/mode/);
  workflow=(await invoke('commerce_extension_list',{kind:'workflow'})).items.find(item=>item.id===workflow.id);
  assert.equal(workflow.test_status,'passed');assert.equal(workflow.enabled,false);
- const workflowRow=extensionFrame.locator('tr').filter({hasText:workflowName});
+ const workflowRow=extRoot.locator('tr').filter({hasText:workflowName});
  await workflowRow.getByRole('button',{name:'启用',exact:true}).click();
  await workflowRow.getByRole('button',{name:'停用',exact:true}).waitFor();
  workflow=(await invoke('commerce_extension_list',{kind:'workflow'})).items.find(item=>item.id===workflow.id);
  assert.equal(workflow.enabled,true);
  const publishedResponse=page.waitForResponse(response=>response.url().endsWith('/v1/invoke')&&response.request().postDataJSON()?.tool==='commerce_extension_run');
- await extensionFrame.getByRole('button',{name:'运行当前版本',exact:true}).click();
+ await extRoot.getByRole('button',{name:'运行当前版本',exact:true}).click();
  const publishedTask=await (await publishedResponse).json();
  let publishedState;
  for(let index=0;index<120;index++){publishedState=await invoke('commerce_extension_run_get',{run_id:publishedTask.id});if(['succeeded','failed','cancelled','unknown','interrupted'].includes(publishedState.status))break;await page.waitForTimeout(100)}
@@ -432,39 +430,39 @@ try{
  const publishedRun=runs.find(run=>!run.test&&run.status==='succeeded');
  assert.ok(publishedRun);assert.equal(publishedRun.version,1);assert.equal(publishedRun.test_mode,null);
  await workflowRow.getByRole('button',{name:'编辑',exact:true}).click();
- await extensionFrame.getByLabel('名称',{exact:true}).fill(workflowName+' v2');
- await extensionFrame.getByRole('button',{name:'保存新版本',exact:true}).click();
- await extensionFrame.getByText('已保存新版本，当前保持停用。请测试后启用。',{exact:true}).waitFor();
+ await extRoot.getByLabel('名称',{exact:true}).fill(workflowName+' v2');
+ await extRoot.getByRole('button',{name:'保存新版本',exact:true}).click();
+ await extRoot.getByText('已保存新版本，当前保持停用。请测试后启用。',{exact:true}).waitFor();
  workflow=(await invoke('commerce_extension_list',{kind:'workflow'})).items.find(item=>item.id===workflow.id);
  assert.equal(workflow.version,2);assert.equal(workflow.enabled,false);assert.equal(workflow.test_status,'not_tested');
- const changedRow=extensionFrame.locator('tr').filter({hasText:workflowName+' v2'});
+ const changedRow=extRoot.locator('tr').filter({hasText:workflowName+' v2'});
  assert.equal(await changedRow.getByRole('button',{name:'启用',exact:true}).isDisabled(),true,'An edited workflow requires a fresh test before enable');
  await changedRow.getByRole('button',{name:'编辑',exact:true}).click();
- await extensionFrame.getByRole('button',{name:'添加步骤',exact:true}).click();
- await extensionFrame.getByRole('button',{name:'保存新版本',exact:true}).click();
- await extensionFrame.getByText('已保存新版本，当前保持停用。请测试后启用。',{exact:true}).waitFor();
+ await extRoot.getByRole('button',{name:'添加步骤',exact:true}).click();
+ await extRoot.getByRole('button',{name:'保存新版本',exact:true}).click();
+ await extRoot.getByText('已保存新版本，当前保持停用。请测试后启用。',{exact:true}).waitFor();
  workflow=(await invoke('commerce_extension_list',{kind:'workflow'})).items.find(item=>item.id===workflow.id);
  assert.equal(workflow.version,3);assert.equal(workflow.test_status,'not_tested');
  const v3TestResponse=page.waitForResponse(response=>response.url().endsWith('/v1/invoke')&&response.request().postDataJSON()?.tool==='commerce_extension_test');
- await extensionFrame.getByRole('button',{name:'执行只读测试',exact:true}).click();
+ await extRoot.getByRole('button',{name:'执行只读测试',exact:true}).click();
  const v3TestRun=await (await v3TestResponse).json();let v3TestState;
  for(let index=0;index<120;index++){v3TestState=await invoke('commerce_extension_run_get',{run_id:v3TestRun.id});if(['succeeded','failed','cancelled','unknown','interrupted'].includes(v3TestState.status))break;await page.waitForTimeout(100)}
  assert.equal(v3TestState.status,'succeeded');
- const v3Row=extensionFrame.locator('tr').filter({hasText:workflowName+' v2'});
+ const v3Row=extRoot.locator('tr').filter({hasText:workflowName+' v2'});
  await v3Row.getByRole('button',{name:'启用',exact:true}).click();await v3Row.getByRole('button',{name:'停用',exact:true}).waitFor();
- await extensionFrame.getByLabel('最多步骤数',{exact:true}).fill('1');
+ await extRoot.getByLabel('最多步骤数',{exact:true}).fill('1');
  const budgetResponse=page.waitForResponse(response=>response.url().endsWith('/v1/invoke')&&response.request().postDataJSON()?.tool==='commerce_extension_run');
- await extensionFrame.getByRole('button',{name:'运行当前版本',exact:true}).click();
+ await extRoot.getByRole('button',{name:'运行当前版本',exact:true}).click();
  const budgetTask=await (await budgetResponse).json();let budgetState;
  for(let index=0;index<120;index++){budgetState=await invoke('commerce_extension_run_get',{run_id:budgetTask.id});if(['succeeded','failed','cancelled','unknown','interrupted'].includes(budgetState.status))break;await page.waitForTimeout(100)}
  assert.equal(budgetState.status,'failed');assert.equal(budgetState.error,'extension_budget_exhausted');
  await workflowResult.getByText(/已达到本次执行预算/).waitFor();
  assert.equal(await workflowResult.getByRole('button',{name:'从安全检查点恢复',exact:true}).count(),0,'An exhausted budget cannot be resumed blindly');
- await extensionFrame.getByLabel('最多步骤数',{exact:true}).fill('32');
+ await extRoot.getByLabel('最多步骤数',{exact:true}).fill('32');
  const previousTick=(await invoke('commerce_runtime_status')).capability_runtime.last_tick||0;
  for(let index=0;index<50;index++){const tick=(await invoke('commerce_runtime_status')).capability_runtime.last_tick||0;if(tick>previousTick)break;await page.waitForTimeout(50)}
  const cancelResponse=page.waitForResponse(response=>response.url().endsWith('/v1/invoke')&&response.request().postDataJSON()?.tool==='commerce_extension_run');
- await extensionFrame.getByRole('button',{name:'运行当前版本',exact:true}).click();
+ await extRoot.getByRole('button',{name:'运行当前版本',exact:true}).click();
  const cancelTask=await (await cancelResponse).json();
  await workflowResult.getByRole('button',{name:'取消运行',exact:true}).waitFor();
  const cancelAck=page.waitForResponse(response=>response.url().endsWith('/v1/invoke')&&response.request().postDataJSON()?.tool==='commerce_extension_run_cancel');
@@ -475,11 +473,9 @@ try{
  await workflowResult.getByText(/运行详情 · 已取消/).waitFor();
  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
   await page.setViewportSize({width,height:width===1440?960:844});await page.locator('#react-theme').selectOption(theme);
-  await extensionFrame.getByText(workflowName+' v2',{exact:true}).scrollIntoViewIfNeeded();
+  await extRoot.getByText(workflowName+' v2',{exact:true}).scrollIntoViewIfNeeded();
   const layout=await page.evaluate(()=>({page:document.documentElement.scrollWidth,viewport:innerWidth}));
-  const frameLayout=await extensionFrame.locator('html').evaluate(element=>({scrollWidth:element.scrollWidth,clientWidth:element.clientWidth}));
   assert.ok(layout.page<=layout.viewport+1,'Workflow lifecycle page has no page-level horizontal overflow');
-  assert.ok(frameLayout.scrollWidth<=frameLayout.clientWidth+1,'Workflow lifecycle workspace has no iframe horizontal overflow');
   await page.screenshot({path:path.join(out,`workflow-capability-${width}-${theme}.png`),fullPage:false});
  }
  result.checks.push({kind:'workflowLifecycle',draftDisabled:true,tested:true,enabled:true,pinnedVersion:publishedRun.version,runSucceeded:true,editRequiresRetest:true,budgetStopped:true,cancelStopped:true,widths:[1440,390],pageOverflow:false,iframeOverflow:false,externalActions:false});
@@ -855,8 +851,8 @@ try{
  await page.keyboard.press('Escape');
  result.checks.push({kind:'dialogEscape',closed:await page.getByRole('dialog').count()===0});
  await find('connections');
- const legacy=page.frameLocator('iframe[title="专业业务模块"]');await legacy.locator('.connections-root').waitFor();
- result.checks.push({kind:'connectionHelp',remainingHelp:await legacy.locator('[data-ui-help]').count(),headings:await legacy.locator('h2[title]').evaluateAll(es=>es.map(e=>({text:e.textContent,title:e.title,tabIndex:e.tabIndex}))),secondInstructionVisible:(await legacy.locator('body').innerText()).includes('保存连接不会代替授权范围核对')});
+ const connRoot=page.locator('.connections-root');await connRoot.waitFor();
+ result.checks.push({kind:'connectionHelp',remainingHelp:await connRoot.locator('[data-ui-help]').count(),headings:await connRoot.locator('h2[title]').evaluateAll(es=>es.map(e=>({text:e.textContent,title:e.title,tabIndex:e.tabIndex}))),secondInstructionVisible:(await connRoot.innerText()).includes('保存连接不会代替授权范围核对')});
  // Reproduce the outer host's opaque iframe and nonce protocol, without a native app.
  const host=await context.newPage();
  await host.route(origin+'/audit-host',route=>route.fulfill({contentType:'text/html',body:'<button id="before">Host before</button><iframe title="Audit workspace" sandbox="allow-scripts allow-forms allow-downloads" style="width:1400px;height:850px"></iframe><button id="after">Host after</button>'}));
@@ -915,7 +911,7 @@ try{
  const originalFrame=await page.locator('iframe[title="完整商品内容编辑"]').getAttribute('srcdoc');
  await product.getByRole('button',{name:'编辑成本',exact:true}).click();
  const purchase=page.locator('.r-cost-page input[name="purchase_cost"]');await purchase.fill('34');
- await find('connections');await page.frameLocator('iframe[title="专业业务模块"]').locator('.connections-root').waitFor();await find('workspace');
+ await find('connections');await page.locator('.connections-root').waitFor();await find('workspace');
  const preserved=(await page.locator('iframe[title="完整商品内容编辑"]').getAttribute('srcdoc'))===originalFrame;
  assert.equal(preserved,true,'Module navigation must preserve the decoded product frame');
  await page.locator('.r-shared-assistant[aria-busy="false"] #copilot-message').waitFor();assert.equal(await page.locator('#copilot-message').inputValue(),'synthetic-unsent-draft');
@@ -928,9 +924,17 @@ try{
   await page.setViewportSize({width,height:900});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   for(const [route]of [['orders','订单'],['products','库存'],['restock','补货计划'],['platforms','平台数据'],['live','Ozon 经营'],['connections','连接与授权'],['creative','创意工作室']]){
-   await find(route);const child=page.frameLocator('iframe[title="专业业务模块"]');await child.locator('.app[data-workspace-tab="'+(route==='restock'?'operations':route)+'"][data-view-ready="true"]').waitFor();await child.getByRole('heading',{level:1}).first().waitFor();
-   const fits=await child.locator('html').evaluate(e=>e.scrollWidth<=e.clientWidth+1)&&await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1);
-   assert.equal(fits,true,route+' must fit viewport '+width);result.checks.push({kind:'legacyRouteFit',route,width,fits,heading:await child.getByRole('heading',{level:1}).first().innerText()});
+   await find(route);
+   if(route==='creative'){
+    const child=page.frameLocator('iframe[title="专业业务模块"]');await child.locator('.app[data-workspace-tab="creative"][data-view-ready="true"]').waitFor();await child.getByRole('heading',{level:1}).first().waitFor();
+    const fits=await child.locator('html').evaluate(e=>e.scrollWidth<=e.clientWidth+1)&&await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1);
+    assert.equal(fits,true,route+' must fit viewport '+width);result.checks.push({kind:'legacyRouteFit',route,width,fits,heading:await child.getByRole('heading',{level:1}).first().innerText()});
+   }else{
+    await page.locator('.r-app[data-module="'+route+'"]').waitFor();
+    const heading=page.locator('#main-workspace h1:visible').first();await heading.waitFor();
+    const fits=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1);
+    assert.equal(fits,true,route+' must fit viewport '+width);result.checks.push({kind:'legacyRouteFit',route,width,fits,heading:await heading.innerText()});
+   }
   }
  }
  assert.deepEqual(result.errors,[]);assert.deepEqual(result.external,[]);

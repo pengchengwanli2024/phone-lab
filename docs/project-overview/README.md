@@ -39,7 +39,7 @@
 | 层次 | 技术与职责 | 主要实现入口 |
 | --- | --- | --- |
 | 工作台 | React、TypeScript、esbuild 构建工作台，配合既有内联 HTML/CSS/JS。浏览器和 Harness 内嵌视图复用产物、主题与基础组件 | [工作台](../../commerce/workbench/)、[共享组件](../../commerce/ui/)、[内联页面](../../commerce/web/) |
-| 接入与鉴权 | 本机 Python HTTP 服务提供页面和业务接口；MCP stdio 适配器把宿主工具调用转给同一服务。项目支持的 A2UI 资源可按客户端能力协商 | [HTTP 服务](../../commerce/server.py)、[MCP 适配器](../../commerce/mcp_server.py) |
+| 接入与鉴权 | 本机 Python HTTP 服务提供页面和业务接口；MCP stdio 适配器把宿主工具调用转给同一服务，支持 MCP 版本协商与渐进工具披露 | [HTTP 服务](../../commerce/server.py)、[MCP 适配器](../../commerce/mcp_server.py) |
 | 领域逻辑 | Commerce 汇集商品、研究、报价、成本、上架、订单等领域能力。报价和费用进入可复算的计算逻辑，AI 参与资料整理、分析、翻译和草稿 | [领域入口](../../commerce/service.py)、[报价](../../commerce/supply_quotes.py)、[成本情景](../../commerce/cost_scenarios.py) |
 | 执行与接续 | 持久任务记录目标、范围、执行尝试、审批和结果。调度检查预算、能力和授权，异常送回复核；模型提供方与承接任务的宿主分别配置 | [经营回路](../../commerce/operating_loop.py)、[任务派发](../../commerce/task_dispatch.py)、[模型接入](../../commerce/model_providers/) |
 | 数据与证据 | 共享 SQLite 持久化业务状态；本机私有目录保存证据包、素材和运行资料。商品档案、报价和交付版本串起来源，供不同客户端读回 | [核心数据](../../commerce/commerce_core.py)、[证据包](../../commerce/evidence_packs.py)、[上架版本关联](../../commerce/listing_lineage.py) |

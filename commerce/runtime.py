@@ -43,7 +43,7 @@ def request(tool,args,client='local',*,timeout=None):
     data=json.dumps({'tool':tool,'arguments':args,'client':client}).encode()
     req=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/invoke',data=data,headers={'Content-Type':'application/json','Authorization':'Bearer '+token()})
     try:
-        timeout=timeout if timeout is not None else {'commerce_web_search':35,'commerce_web_read':95,'commerce_product_evidence_sourcing_search':35,'commerce_product_evidence_sourcing_preview':35,'commerce_assistant_speech':45,'commerce_extension_tools_discover':30,'commerce_backup_restore_drill':130}.get(tool,15)
+        timeout=timeout if timeout is not None else {'commerce_web_search':35,'commerce_web_read':95,'commerce_product_evidence_sourcing_search':35,'commerce_product_evidence_sourcing_preview':35,'commerce_extension_tools_discover':30,'commerce_backup_restore_drill':130}.get(tool,15)
         with open_loopback(req,timeout=timeout)as r:return json.load(r)
     except urllib.error.HTTPError as exc:
         try:

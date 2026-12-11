@@ -28,9 +28,8 @@ class VerifierTests(unittest.TestCase):
         spec.loader.exec_module(module)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / 'commerce/a2ui').mkdir(parents=True)
-            (root / 'commerce/requirements.txt').write_text('-r a2ui/requirements.txt\nPyYAML==6.0.3\n')
-            (root / 'commerce/a2ui/requirements.txt').write_text("typing-extensions==4.16.0; python_version < '3.13'\n")
+            (root / 'commerce').mkdir(parents=True)
+            (root / 'commerce/requirements.txt').write_text("PyYAML==6.0.3\ntyping-extensions==4.16.0; python_version < '3.13'\n")
             installed = {'PyYAML': '6.0.3', 'typing-extensions': '4.16.0'}
             with patch('importlib.metadata.version', side_effect=installed.__getitem__) as version:
                 self.assertEqual(module.locked_packages(root, (3, 12)), installed)
@@ -441,36 +440,6 @@ class VerifierTests(unittest.TestCase):
                         {'remote_access_enabled': True}, {'checks': []}, {'calls': []}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 v.validate_team_access_report({**valid, **changes})
-
-    def test_full_profile_requires_mobile_pwa_with_minimal_scope(self):
-        v = verifier()
-        self.assertIn('mobile-pwa-browser', v.required_gate_ids('full'))
-        self.assertNotIn('mobile-pwa-browser', v.required_gate_ids('fast'))
-        valid = {
-            'completed': True,
-            'errors': [],
-            'external': [],
-            'remote_access_enabled': False,
-            'business_data_exposed': True,
-            'unrestricted_business_data_exposed': False,
-            'object_payload_exposed': False,
-            'actions_enabled': False,
-            'checks': ['owner', 'pairing', 'device', 'offline', 'revoke'],
-        }
-        v.validate_mobile_pwa_report(valid)
-        for changes in (
-            {'completed': False},
-            {'errors': ['render']},
-            {'external': ['https://example.com']},
-            {'remote_access_enabled': True},
-            {'business_data_exposed': False},
-            {'unrestricted_business_data_exposed': True},
-            {'object_payload_exposed': True},
-            {'actions_enabled': True},
-            {'checks': []},
-        ):
-            with self.subTest(changes=changes), self.assertRaises(ValueError):
-                v.validate_mobile_pwa_report({**valid, **changes})
 
     def test_full_profile_requires_model_evaluation_review_interaction(self):
         v = verifier()

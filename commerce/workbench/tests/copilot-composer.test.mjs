@@ -27,14 +27,15 @@ function setup(send = async thread => thread, field = question) {
 }
 const flush = () => new Promise(setImmediate);
 
-test('known follow-up questions use the single composer; unrelated generated fields keep their editor', async () => {
+test('follow-up questions use the single composer and retired legacy surface payloads are ignored', async () => {
   const s = setup(); await flush();
   assert.ok(s.controller.view().includes(question));
   assert.ok(!s.controller.view().includes('data-copilot-answer='));
   assert.ok(!s.controller.view().includes('将补充内容填入输入框'));
   assert.ok(s.controller.view().includes('补充回答'));
   const other = setup(undefined, '其它受控字段'); await flush();
-  assert.ok(other.controller.view().includes('data-copilot-answer='));
+  assert.ok(!other.controller.view().includes('data-copilot-answer='));
+  assert.ok(other.controller.view().includes(question));
   s.controller.dispose(); other.controller.dispose();
 });
 

@@ -34,16 +34,16 @@ OWNED=[
  'commerce/ops_alerts.py','commerce/OPERATIONS_ALERTS.md',
  'commerce/experiment_ledger.py',
  'commerce/sop_library.py',
- 'commerce/acceptance_engineering.py','commerce/acceptance_index.py','commerce/channel_evidence.py','commerce/delivery_intents.py','commerce/fulfillment_ledger.py','commerce/install_app.py','commerce/model_evaluations.py','commerce/product_identity_mapping.py','commerce/protocol_negotiation.py','commerce/skill_evaluations.py','commerce/source_privacy.py','commerce/state_migration.py','commerce/verification_scope.py',
+ 'commerce/acceptance_engineering.py','commerce/acceptance_index.py','commerce/channel_evidence.py','commerce/delivery_intents.py','commerce/fulfillment_ledger.py','commerce/install_app.py','commerce/model_evaluations.py','commerce/product_identity_mapping.py','commerce/protocol_negotiation.py','commerce/source_privacy.py','commerce/state_migration.py','commerce/verification_scope.py',
  'commerce/extension_runtime/__init__.py','commerce/extension_runtime/contracts.py','commerce/extension_runtime/failure.py','commerce/extension_runtime/transport.py','commerce/extension_runtime/transport_worker.py','commerce/extension_runtime/validation.py','commerce/web/extensions-ui.js','commerce/web/extensions-ui.css',
  'commerce/qa/test_extension_runtime.py','commerce/qa/test_extension_failure.py','commerce/qa/test_extension_runtime_agents.py','commerce/qa/test_extension_runtime_cancellation.py','commerce/qa/test_extension_runtime_deadlines.py','commerce/qa/test_extension_runtime_media.py','commerce/qa/test_extension_runtime_network.py','commerce/qa/test_extension_runtime_output_contract.py','commerce/qa/test_extension_runtime_schedules.py','commerce/workbench/tests/extensions-ui.test.mjs',
- 'commerce/team_access.py','commerce/device_access.py','commerce/mobile_app.py',
- 'commerce/optional-runtime.json','commerce/OPTIONAL_RUNTIME.md',
+ 'commerce/team_access.py',
+ 'commerce/optional-runtime.json','commerce/OPTIONAL_RUNTIME.md','commerce/optional_plugins.py','commerce/feishu_longconn.py',
  'commerce/evidence_packs.py','commerce/ozon_selection_preflight.py','commerce/ozon_finance_guard.py','commerce/phone_screen.py','commerce/trial_cost.py',
  'commerce/listing_trial_handoff.py','commerce/product_source_scope.py',
  'commerce/backup_control.py','commerce/message_delivery.py','commerce/workbench/src/settlement-page.tsx','commerce/workbench/src/usage-page.tsx','commerce/workbench/src/routing-page.tsx','commerce/workbench/src/release-page.tsx','commerce/workbench/src/backup-page.tsx','commerce/workbench/src/delivery-page.tsx',
  'commerce/workbench/src/navigation.ts','commerce/workbench/src/product-stage-bar.tsx','commerce/workbench/src/hub-subtabs.tsx','commerce/workbench/src/adoption.css','commerce/workbench/src/adoption-errors.ts','commerce/workbench/src/adoption-types.ts','commerce/workbench/src/workflow-graph.ts','commerce/workbench/src/app.tsx','commerce/workbench/src/workspace-shell.css',
- 'commerce/workbench/zod-v3-schema-kind.mjs','commerce/workbench/src/acceptance-index-state.ts','commerce/workbench/src/acceptance-index.css','commerce/workbench/src/acceptance-page.tsx','commerce/workbench/src/fulfillment-ledger.tsx','commerce/workbench/src/listing-release-history.tsx','commerce/workbench/src/model-evaluations.tsx','commerce/workbench/src/ozon-wizard-calculation.tsx','commerce/workbench/src/ozon-wizard-state.ts','commerce/workbench/src/ozon-wizard.css','commerce/workbench/src/ozon-wizard.tsx','commerce/workbench/src/product-identity-status.ts','commerce/workbench/src/system-page-loader.tsx','commerce/workbench/src/system-pages.ts','commerce/workbench/src/task-order-evidence.ts','commerce/workbench/src/task-order-requirements.tsx',
+ 'commerce/workbench/src/acceptance-index-state.ts','commerce/workbench/src/acceptance-index.css','commerce/workbench/src/acceptance-page.tsx','commerce/workbench/src/fulfillment-ledger.tsx','commerce/workbench/src/listing-release-history.tsx','commerce/workbench/src/model-evaluations.tsx','commerce/workbench/src/ozon-wizard-calculation.tsx','commerce/workbench/src/ozon-wizard-state.ts','commerce/workbench/src/ozon-wizard.css','commerce/workbench/src/ozon-wizard.tsx','commerce/workbench/src/product-identity-status.ts','commerce/workbench/src/system-page-loader.tsx','commerce/workbench/src/system-pages.ts','commerce/workbench/src/task-order-evidence.ts','commerce/workbench/src/task-order-requirements.tsx',
  'commerce/workflow_plan.py','commerce/workflow_schedule.py','commerce/workflow_continuity.py','commerce/workbench/src/goal-trace.tsx','commerce/workbench/src/workflow-canvas.tsx',
  'commerce/order_fulfillment.py', 'commerce/order_package_evidence.py',
  'commerce/workbench/src/order-fulfillment.tsx','commerce/workbench/src/order-package-evidence.tsx','commerce/workbench/src/order-fulfillment.css','commerce/workbench/src/order-imports.tsx',
@@ -54,16 +54,15 @@ OWNED=[
  'commerce/qa/test_platform_connections.py','commerce/qa/test_platform_integrity.py','commerce/qa/test_platform_diagnostics.py','commerce/qa/test_pilot_bridge.py','commerce/qa/test_release_preflight.py',
  'commerce/qa/test_execution_routing_configuration.py','commerce/qa/test_message_delivery.py','commerce/qa/test_settlement_reconciliation.py','commerce/qa/test_usage_receipts.py','commerce/qa/test_object_search.py','commerce/qa/test_goal_trace.py','commerce/qa/test_order_fulfillment.py','commerce/workbench/tests/order-fulfillment.test.mjs','commerce/qa/test_workflow_versions.py','commerce/qa/test_workflow_schedule.py','commerce/qa/test_workflow_continuity.py','commerce/workbench/tests/workflow-graph.test.mjs','commerce/qa/modern_web_regression.mjs',
  'commerce/qa/test_ops_alerts.py','commerce/workbench/tests/operating-alert-handling.test.mjs','commerce/qa/test_experiment_ledger.py','commerce/workbench/tests/experiment-ledger.test.mjs','commerce/qa/test_sop_library.py','commerce/workbench/tests/sop-library.test.mjs',
- 'commerce/qa/test_team_access.py','commerce/qa/team_access_ui.mjs','commerce/qa/test_device_access.py','commerce/qa/test_mobile_app.py','commerce/qa/mobile_pwa_ui.mjs',
+ 'commerce/qa/test_team_access.py','commerce/qa/team_access_ui.mjs',
  'commerce/workbench/tests/routing-page.test.mjs','commerce/workbench/tests/settlement-page.test.mjs','commerce/workbench/tests/usage-page.test.mjs','commerce/workbench/tests/release-page.test.mjs','commerce/workbench/tests/backup-page.test.mjs','commerce/workbench/tests/delivery-page.test.mjs',
  'commerce/workbench/tests/acceptance-index.test.mjs','commerce/workbench/tests/fulfillment-ledger.test.mjs','commerce/workbench/tests/model-evaluations.test.mjs','commerce/workbench/tests/ozon-wizard.test.mjs','commerce/workbench/tests/product-identity-status.test.mjs','commerce/workbench/tests/task-order-evidence.test.mjs',
- 'commerce/qa/test_acceptance_index.py','commerce/qa/test_channel_evidence.py','commerce/qa/test_fulfillment_ledger.py','commerce/qa/test_install_app.py','commerce/qa/test_mcp_disclosure.py','commerce/qa/test_memory_evaluations.py','commerce/qa/test_model_evaluations.py','commerce/qa/test_ozon_finance_guard.py','commerce/qa/test_product_identity_mapping.py','commerce/qa/test_protocol_negotiation.py','commerce/qa/test_skill_evaluations.py','commerce/qa/test_source_privacy.py','commerce/qa/test_state_migration.py',
+ 'commerce/qa/test_acceptance_index.py','commerce/qa/test_channel_evidence.py','commerce/qa/test_fulfillment_ledger.py','commerce/qa/test_install_app.py','commerce/qa/test_mcp_disclosure.py','commerce/qa/test_memory_evaluations.py','commerce/qa/test_model_evaluations.py','commerce/qa/test_ozon_finance_guard.py','commerce/qa/test_optional_plugins.py','commerce/qa/test_feishu_longconn.py','commerce/qa/test_product_identity_mapping.py','commerce/qa/test_protocol_negotiation.py','commerce/qa/test_source_privacy.py','commerce/qa/test_state_migration.py',
  'commerce/chrome_companion/manifest.json','commerce/chrome_companion/content.js','commerce/chrome_companion/popup.html','commerce/chrome_companion/popup.js','commerce/chrome_companion/native_host.py','commerce/chrome_companion/README.md',
  'commerce/qa/acceptance_index_ui.mjs','commerce/qa/fulfillment_ledger_ui.mjs','commerce/qa/message_delivery_ui.mjs','commerce/qa/model_evaluation_ui.mjs','commerce/qa/ozon_wizard_ui.mjs','commerce/qa/product_decision_ui.mjs','commerce/qa/product_identity_ui.mjs','commerce/qa/settlement_reconciliation_ui.mjs',
  'commerce/qa/fixture_platforms.py','commerce/qa/platform_ui.mjs','commerce/qa/harness_smoke.mjs',
- *VERIFICATION_FILES, 'commerce/requirements.txt', 'commerce/a2ui/requirements.txt',
+ *VERIFICATION_FILES, 'commerce/requirements.txt',
  'commerce/workbench/licenses/DEPENDENCY_LICENSES.json','commerce/workbench/licenses/THIRD_PARTY_LICENSES.txt','commerce/THIRD_PARTY_NOTICES.md',
- 'commerce/web/mobile/icon.svg','commerce/web/mobile/index.html','commerce/web/mobile/manifest.webmanifest','commerce/web/mobile/mobile.css','commerce/web/mobile/mobile.js','commerce/web/mobile/sw.js',
 ]
 PRIVACY_PATTERNS = {
     'private_key_block': re.compile(
@@ -86,7 +85,6 @@ CLEAN_INSTALL_SOURCE_FILES = (
     'commerce/workbench/map/package.json',
     'commerce/workbench/map/package-lock.json',
     'commerce/requirements.txt',
-    'commerce/a2ui/requirements.txt',
     'scripts/clean_install_verify.py',
 )
 STATIC_MEDIA_ROOTS = ('commerce/web', 'commerce/ui', 'commerce/workbench/map', 'design')
@@ -411,7 +409,7 @@ def node_license_evidence(root):
             }
         )
     result['packages'] = packages
-    result['status'] = 'present' if packages else 'invalid'
+    result['status'] = 'not_required' if (not packages and not result['errors']) else 'present' if packages else 'invalid'
     return result
 
 

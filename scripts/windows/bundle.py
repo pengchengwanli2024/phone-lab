@@ -12,10 +12,10 @@ import zipfile
 
 SKIP = {'qa', 'tests', 'node_modules', '__pycache__', 'integrations'}
 SUFFIXES = {'.py', '.ps1', '.js', '.mjs', '.cjs', '.css', '.html', '.svg', '.wasm', '.woff', '.woff2'}
-RESOURCES = {'commerce/requirements.txt', 'commerce/a2ui/requirements.txt',
-             'commerce/web/intel-land.txt', 'commerce/engineering/features.json',
+RESOURCES = {'commerce/requirements.txt',
+             'commerce/web/intel-land.txt',
              'commerce/agents/roles.json', 'commerce/organization/org.json',
-             'commerce/generative/catalog.json', 'commerce/sealeap/catalogue.json',
+             'commerce/generative/catalog.json',
              'commerce/social_intel/schema.json', 'crawlers/sources.json'}
 REQUIRED = {'commerce/server.py', 'commerce/runtime.py', 'commerce/requirements.txt',
             'commerce/web/workbench.bundle.js', 'commerce/web/workbench.bundle.css',
@@ -31,9 +31,9 @@ def selected(relative):
         return True
     if name in RESOURCES:
         return True
-    if relative.suffix == '.json' and name.startswith(('commerce/a2ui/', 'commerce/ui/', 'commerce/web/')):
+    if relative.suffix == '.json' and name.startswith(('commerce/ui/', 'commerce/web/')):
         return True
-    return relative.suffix in {'.md', '.txt'} and name.startswith(('commerce/organization/roles/', 'commerce/sealeap/'))
+    return relative.suffix in {'.md', '.txt'} and name.startswith(('commerce/organization/roles/',))
 
 
 def build(root, output):

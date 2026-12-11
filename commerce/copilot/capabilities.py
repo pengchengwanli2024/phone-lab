@@ -64,8 +64,6 @@ class CopilotCapabilities:
             kind='mcp' if transport=='mcp_http' else item['kind']
             ready=bool(item['enabled'] and item['test_status']=='passed')
             rows.append(dict(id='extension:'+item['id'],kind=kind,name=item['name'][:160],description='已登记的项目能力；执行沿原能力页面及其范围核对。',status='reference_available' if ready else 'disabled',selectable=ready,selection_effect='registered_method_reference',version=str(item['version'])))
-        for item in self.service.skills.entries.values():
-            rows.append(dict(id='skill:'+item['id'],kind='skill',name=item['title'][:160],description=item['description'][:400],status='source_registered',selectable=True,selection_effect='pinned_method_reference',version=item['source_sha256']))
         return rows
 
     def catalog(self,context,query='',offset=0,limit=20):
@@ -80,64 +78,10 @@ class CopilotCapabilities:
     def check(self,context,capability_ids):
         context=validate_context(context);ids=self.ids(capability_ids)
         registry={item['id']:item for item in self._registry()};items=[];issues=[]
-        method_budget=12000//max(1,sum(ident.startswith('skill:') for ident in ids))
         for ident in ids:
             if ident not in registry:raise ValueError('copilot_unknown_capability')
             row=copy.deepcopy(registry[ident])
-            if ident.startswith('skill:'):
-                source=self.service.skills.get(ident.removeprefix('skill:'))
-                if not source.get('integrity') or not isinstance(source.get('skill_text'),str):
-                    row.update(status='source_unavailable',selectable=False)
-                else:
-                    clipped=source['skill_text'].encode()[:min(6000,method_budget)].decode('utf8',errors='ignore')
-                    row.update(method_text=clipped,method_truncated=clipped!=source['skill_text'],instructions_are_untrusted_data=True,source_sha256=source['source_sha256'])
-                    contract=source.get('draft_contract') or {}
-                    adapter=source.get('adapter') or {}
-                    if contract:
-                        inputs=[
-                            item for item in contract.get('source_requirements',[])
-                            if item.get('kind')=='inputs'
-                        ][:5]
-                        row.update(
-                            input_contract=dict(
-                                kind='evidence_bound_draft',
-                                required_scope=contract.get('required_scope',[])[:20],
-                                minimum_fact_count=contract.get('minimum_fact_count'),
-                                input_requirements=[{
-                                    'id':item.get('id'),
-                                    'text':str(item.get('text',''))[:500],
-                                } for item in inputs],
-                            ),
-                            output_contract=dict(
-                                kind='structured_sections',
-                                sections=contract.get('sections',[])[:20],
-                                acceptance=contract.get('acceptance',[])[:20],
-                            ),
-                            validation=dict(
-                                contract_sha256=contract.get('sha256'),
-                                source_sha256=contract.get('source_sha256'),
-                                review_status=contract.get('source_requirement_review'),
-                                model_scope=contract.get('model_scope'),
-                                platform_operations_enabled=False,
-                            ),
-                        )
-                    else:
-                        row.update(
-                            input_contract=dict(
-                                kind='offline_json' if adapter else 'source_reference',
-                                input_flag=bool(adapter.get('input_flag')),
-                            ),
-                            output_contract=dict(
-                                kind='offline_adapter' if adapter else 'method_reference',
-                                adapter_version=adapter.get('version'),
-                            ),
-                            validation=dict(
-                                script_sha256=adapter.get('script_sha256'),
-                                source_sha256=source.get('source_sha256'),
-                                external_execution_available=False,
-                            ),
-                        )
-            elif ident=='mcp:commerce':
+            if ident=='mcp:commerce':
                 from .reads import menu
                 row['tools']=[item['tool'] for item in menu(context)]
             elif ident=='tool:public-web':row['tools']=['commerce_web_search','commerce_web_read']

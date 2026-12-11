@@ -1,7 +1,7 @@
 """Read-only: who, if anyone, will pick up each queued shared task.
 
-A queued task without an execution request, research job, extension/engineering
-run or media execution has no executor; it waits for an explicit execute or
+A queued task without an execution request, research job, extension run
+or media execution has no executor; it waits for an explicit execute or
 cancel. Reporting it as "running" would hide that. Nothing here dispatches.
 """
 READ_ONLY = {'commerce_task_dispatch_get'}
@@ -30,14 +30,12 @@ class TaskDispatch:
             research = owned('SELECT task_id FROM market_research_jobs', 'market_research_jobs')
             extension = owned("SELECT json_extract(document,'$.task_id') FROM extension_runs", 'extension_runs')
             media = owned('SELECT task_id FROM media_plugin_executions', 'media_plugin_executions')
-        engineering = getattr(self.service, 'engineering', None)
         items = {}
         for ident in queued:
             if ident in local: state = 'local_executor'
             elif ident in research: state = 'market_research'
             elif ident in extension: state = 'extension_runtime'
             elif ident in media: state = 'media_plugin'
-            elif engineering and engineering.for_task(ident): state = 'engineering'
             else: state = 'unassigned'
             items[ident] = state
         return {'schema': 'commerce-task-dispatch-v1', 'items': items, 'unassigned': sum(v == 'unassigned' for v in items.values()),

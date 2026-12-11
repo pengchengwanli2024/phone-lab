@@ -7,7 +7,19 @@ import re
 
 CATALOG=json.loads(Path(__file__).with_name('catalog.json').read_text())
 COMPONENTS=CATALOG['components']
-COST_FIELDS=json.loads(Path(__file__).resolve().parents[1].joinpath('a2ui/contract.json').read_text())['fields']
+COST_FIELDS=(
+    {'key':'currency','label':'测算币种'},
+    {'key':'price','label':'单件售价'},
+    {'key':'purchase_cost','label':'采购成本'},
+    {'key':'domestic_shipping','label':'国内运费'},
+    {'key':'packaging','label':'包装成本'},
+    {'key':'fulfillment_cost','label':'履约费用'},
+    {'key':'electronic_fee','label':'其他固定费用'},
+    {'key':'commission_rate','label':'平台佣金率'},
+    {'key':'payment_rate','label':'支付费率'},
+    {'key':'return_rate','label':'退货预留比例'},
+    {'key':'ad_rate','label':'广告费用比例'},
+)
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
@@ -50,7 +62,7 @@ def select(entries,observations):
 def fallback(result):
     out=[]
     for obs in result.get('observations',[]):
-        preferred=next((k for k in ('ListingReview','QuoteComparison','DeliveryReview','SkillReadiness','CostSummary','FieldDiff') if supports(k,obs)), 'Evidence')
+        preferred=next((k for k in ('ListingReview','QuoteComparison','DeliveryReview','CostSummary','FieldDiff') if supports(k,obs)), 'Evidence')
         out.append({'component':preferred,'reference':obs['id']})
         if preferred=='QuoteComparison' and supports('DeliveryReview',obs):out.append({'component':'DeliveryReview','reference':obs['id']})
     return out[:12]

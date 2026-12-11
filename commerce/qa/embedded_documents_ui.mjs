@@ -63,8 +63,8 @@ try{
   assert.deepEqual(result.documents,[],'the overview page needs no document');
   check('overview_ships_without_documents');
 
-  // 2. A legacy page fetches exactly its own document and renders.
-  await page.goto(origin+'/workspace?tab=orders&demo=true');
+  // 2. A remaining legacy page fetches exactly its own document and renders.
+  await page.goto(origin+'/workspace?tab=creative&demo=true');
   await page.waitForFunction(()=>document.querySelector('iframe'),null,{timeout:30000});
   let legacyFrame;
   for(let i=0;i<100&&!legacyFrame;i++){legacyFrame=page.frames().find(frame=>frame!==page.mainFrame());if(!legacyFrame)await page.waitForTimeout(150);}
@@ -75,7 +75,7 @@ try{
   check('legacy_page_fetches_its_document');
 
   // 3. Reloading costs one request per document, never a duplicate for the same load.
-  await page.goto(origin+'/workspace?tab=products&demo=true');
+  await page.goto(origin+'/workspace?tab=exposure&demo=true');
   await page.waitForFunction(()=>document.querySelector('iframe'),null,{timeout:30000});
   await page.waitForTimeout(2500);
   assert.equal(result.documents.filter(entry=>entry==='legacy').length,2,'one fetch per document load: '+JSON.stringify(result.documents));
@@ -118,24 +118,14 @@ try{
   await page.frameLocator('iframe[title="完整商品内容编辑"]').locator('body').waitFor();
   check('narrow_screen_session_expiry_and_keyboard_retry');
 
-  const invoke=async(tool,args)=>{
-    const response=await context.request.post(origin+'/v1/invoke',{data:{tool,arguments:args,client:'test'}});
-    assert.ok(response.ok(),tool+' failed');
-    return response.json();
-  };
-  const surface=await invoke('commerce_a2ui_create',{idempotency_key:'synthetic-document-budget-cost'});
-  await page.goto(origin+'/workspace?tab=operations&demo=true&surface='+surface.surface_id);
+  await page.goto(origin+'/workspace?tab=operations&demo=true');
   const cost=page.locator('.r-cost-page');
   await cost.getByText('显示与版本',{exact:true}).click();
-  await cost.getByText(/动态表单 · 修订/).waitFor();
+  await cost.getByText(/标准表单 · 保存修订/).waitFor();
   const price=cost.locator('input[name="price"]');
   await price.fill('123');
   assert.equal(await price.inputValue(),'123');
-  await cost.getByRole('button',{name:'使用标准表单',exact:true}).click();
-  assert.equal(await price.inputValue(),'123');
-  await cost.getByRole('button',{name:'使用动态表单',exact:true}).click();
-  assert.equal(await price.inputValue(),'123');
-  check('compiled_catalog_renders_and_switches_without_losing_input');
+  check('standard_cost_form_renders_and_preserves_input');
 
   const systemPath='**/workspace/document/system-pages';
   assert.ok(!result.documents.includes('system-pages'),'operating routes do not load the system pages');
@@ -171,6 +161,11 @@ try{
   await host.setViewportSize({width:390,height:900});
   await host.route(origin+'/inline-host',route=>route.fulfill({contentType:'text/html',
     body:'<style>body{margin:0}iframe{width:100%;height:890px;border:0}</style><iframe title="Inline workspace" sandbox="allow-scripts allow-forms allow-downloads"></iframe>'}));
+  const invoke=async(tool,args)=>{
+    const response=await context.request.post(origin+'/v1/invoke',{data:{tool,arguments:args,client:'test'}});
+    assert.ok(response.ok(),tool+' failed');
+    return response.json();
+  };
   await host.exposeFunction('invokeInline',invoke);
   await host.goto(origin+'/inline-host');
   const inlineResponse=await context.request.get(origin+'/workspace/embedded');
@@ -198,8 +193,13 @@ try{
   await host.evaluate(()=>document.querySelector('iframe').contentWindow.postMessage({
     type:'commerce:host-navigate',nonce:'synthetic-inline-workbench',tab:'orders',
   },'*'));
-  const inlineOrders=inline.frameLocator('iframe[title="专业业务模块"]');
-  await inlineOrders.locator('.app[data-workspace-tab="orders"][data-view-ready="true"]').waitFor();
+  await inline.getByRole('heading',{name:/^订单/}).waitFor();
+  assert.equal(await inline.locator('iframe[title="专业业务模块"]').count(),0);
+  await host.evaluate(()=>document.querySelector('iframe').contentWindow.postMessage({
+    type:'commerce:host-navigate',nonce:'synthetic-inline-workbench',tab:'creative',
+  },'*'));
+  const inlineCreative=inline.frameLocator('iframe[title="专业业务模块"]');
+  await inlineCreative.locator('.app[data-workspace-tab="creative"][data-view-ready="true"]').waitFor();
   assert.deepEqual(hostDocuments,[]);
   check('opaque_host_renders_compact_inline_orders_without_document_requests');
   await host.evaluate(()=>document.querySelector('iframe').contentWindow.postMessage({
