@@ -939,7 +939,7 @@ try{
  }
  assert.deepEqual(result.errors,[]);assert.deepEqual(result.external,[]);
  result.browser=await browser.version();result.completed=true;
-}catch(e){result.fatal=e.stack;if(page){result.failureState=await page.evaluate(()=>({module:document.querySelector('.r-app')?.dataset.module,dialogs:[...document.querySelectorAll('dialog[open]')].map(e=>e.textContent?.slice(0,300))})).catch(()=>null);await page.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});}}
+}catch(e){result.fatal=e.stack;if(page){result.failureState=await page.evaluate(()=>({module:document.querySelector('.r-app')?.dataset.module,dialogs:[...document.querySelectorAll('dialog[open]')].map(e=>({label:e.getAttribute('aria-label'),alerts:[...e.querySelectorAll('[role="alert"]')].map(a=>a.textContent?.trim()).filter(Boolean),invalid:[...e.querySelectorAll(':invalid')].map(f=>f.id||f.name||f.tagName),text:e.textContent?.slice(0,300)}))})).catch(()=>null);await page.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});}}
 finally{
  if(browser)await browser.close();child.kill('SIGTERM');await stopped;await rm(work,{recursive:true,force:true});
  result.endHashes=await fingerprint();result.sourceStable=JSON.stringify(result.startHashes)===JSON.stringify(result.endHashes);
@@ -959,6 +959,6 @@ finally{
  result.requirements=requirements.map(([name,passed])=>({name,passed}));
  await writeFile(path.join(out,'browser-results.json'),JSON.stringify(result,null,2)+'\n');
  if(requirements.some(([,passed])=>!passed)){process.exitCode=1;console.error('Regression failures: '+requirements.filter(([,passed])=>!passed).map(([name])=>name).join('; '));}
- if(result.fatal){await writeFile(path.join(out,'fixture-stderr.txt'),stderr);console.error(result.fatal);process.exitCode=1;}
+ if(result.fatal){await writeFile(path.join(out,'fixture-stderr.txt'),stderr);if(result.failureState)console.error('Failure state:',JSON.stringify(result.failureState));console.error(result.fatal);process.exitCode=1;}
  else console.log(JSON.stringify(result,null,2));
 }

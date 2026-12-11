@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   alertResponsibilityText,
   alertStatusText,
   alertTimestamp,
+  focusAlertActionField,
   localAlertTimeInput,
 } from '../src/operating-alert-state.ts';
 
@@ -40,4 +42,21 @@ test('local deadline conversion preserves an explicit future instant and rejects
   const two = value => String(value).padStart(2, '0');
   assert.equal(localAlertTimeInput(source),
     `${source.getFullYear()}-${two(source.getMonth()+1)}-${two(source.getDate())}T${two(source.getHours())}:${two(source.getMinutes())}`);
+});
+
+test('action form focus runs synchronously on open without stealing focus from another field in the same form', () => {
+  const trigger = { id: 'takeover-trigger' };
+  const reason = { id: 'alert-takeover-reason' };
+  const form = { contains: node => node === target || node === reason };
+  let focused = 0;
+  const target = { id: 'alert-takeover-assignee', isConnected: true, form, focus() { focused += 1; } };
+  assert.equal(focusAlertActionField(target, trigger), true);
+  assert.equal(focused, 1);
+  assert.equal(focusAlertActionField(target, reason), false);
+  assert.equal(focused, 1);
+  assert.equal(focusAlertActionField({ ...target, isConnected: false }, trigger), false);
+  assert.equal(focused, 1);
+  const componentSource = readFileSync(new URL('../src/operating-alert-handling.tsx', import.meta.url), 'utf8');
+  assert.match(componentSource, /useLayoutEffect/);
+  assert.doesNotMatch(componentSource, /requestAnimationFrame/);
 });

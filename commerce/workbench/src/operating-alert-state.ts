@@ -45,6 +45,16 @@ export function alertTimestamp(value:string,field:'due_at'|'deferred_until'):str
   return parsed.toISOString();
 }
 
+// Focus the first control of an opened alert action form synchronously without stealing focus already inside that form.
+export function focusAlertActionField<T>(
+  target:{isConnected?:boolean;form?:{contains?:(node:T|null)=>boolean}|null;focus:()=>void}|null,
+  activeElement:T|null,
+):boolean {
+  if(!target||target.isConnected===false||target.form?.contains?.(activeElement))return false;
+  target.focus();
+  return true;
+}
+
 // This is a transient UI selection, never a new alert or business state.
 export function alertEvidenceKey(row:AlertEvidenceRow,demo:boolean,storeScope:string):string {
   return JSON.stringify([demo,storeScope,row.live,row.alert]);

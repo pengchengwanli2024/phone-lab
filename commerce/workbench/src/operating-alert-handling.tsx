@@ -1,6 +1,6 @@
-import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {useLayoutEffect,useRef,useState,type FormEvent} from 'react';
 import {api,errorText,newKey} from './api';
-import {alertHandlingLabels,alertStatusText,alertTimestamp,formatAlertTime,localAlertTimeInput} from './operating-alert-state';
+import {alertHandlingLabels,alertStatusText,alertTimestamp,focusAlertActionField,formatAlertTime,localAlertTimeInput} from './operating-alert-state';
 import type {OpsAlert} from './types';
 import {Badge,Button,ErrorNotice} from './ui';
 
@@ -31,10 +31,10 @@ export function OperatingAlertHandling({alert,live,demo,changed}:{
   const request=useRef<{fingerprint:string;key:string}|null>(null);
   const assignRef=useRef<HTMLInputElement>(null),takeoverRef=useRef<HTMLInputElement>(null);
   const deferRef=useRef<HTMLInputElement>(null),resolveRef=useRef<HTMLTextAreaElement>(null);
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!action)return;
-    const frame=requestAnimationFrame(()=>({assign:assignRef.current,takeover:takeoverRef.current,defer:deferRef.current,resolve:resolveRef.current}[action])?.focus());
-    return()=>cancelAnimationFrame(frame);
+    const target={assign:assignRef.current,takeover:takeoverRef.current,defer:deferRef.current,resolve:resolveRef.current}[action];
+    focusAlertActionField(target,document.activeElement);
   },[action]);
 
   if(live)return <section className="r-alert-handling" aria-label="店铺快照处理边界">
