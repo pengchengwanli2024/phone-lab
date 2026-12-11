@@ -4,12 +4,16 @@ import json,re,threading,time,uuid
 from decimal import Decimal
 from research import canonical,digest
 import ozon_reader
+import listing_trial_handoff
 from listing_action_protocol import READ_PATH,gallery
 from listing_release_reads import PRODUCT_PATH,identifier
 from listing_submission_protocol import WRITE_PATH,ATTR_PATH,publication_issues,materialize,project_before
 from ozon_product_writer import post_once,validate_wire
 
 UNRESOLVED = ('checking','submitting','unknown','accepted')
+DETERMINISTIC_REJECTIONS = frozenset({'ozon_write_rejected','ozon_auth_or_permission','ozon_rate_limited'})
+RESOLUTION_EXPORT = 'commerce_listing_submission_resolution_export'
+READ_ONLY = frozenset({RESOLUTION_EXPORT})
 
 def definitions(schema,string):
     event={'plan_id':string,'expected_event_sha256':{'type':'string'},'idempotency_key':string}
@@ -19,6 +23,7 @@ def definitions(schema,string):
         ('commerce_listing_submission_prepare','当前S6负责人核查通过后，冻结准确单商品导入/更新请求及平台前值；不提交',schema({'request_id':string,'expected_request_sha256':string,'expected_before_sha256':string,'idempotency_key':string},['request_id','expected_request_sha256','expected_before_sha256','idempotency_key'])),
         ('commerce_listing_submission_submit','仅在用户明确确认准确整卡请求后执行一次Ozon商品导入/更新（含价格和图片，不写库存）；未知不重发，必须另有用户授权',schema({**event,'expected_plan_sha256':string,'operator':{'type':'string','maxLength':160},'confirmed':{'type':'boolean'}},[*event,'expected_plan_sha256','operator','confirmed'])),
         ('commerce_listing_submission_finish','仅在用户于Ozon后台逐项核对未知提交的任务、商品、图片、属性、包装和税率后记录本人完成声明；不是传输回执、独立认证或再次执行',schema({**event,'expected_before_sha256':string,'expected_release_event_sha256':string,'operator':string,'source_ref':string,'note':string,'confirmed':{'type':'boolean'}},[*event,'expected_before_sha256','expected_release_event_sha256','operator','source_ref','note','confirmed'])),
+        (RESOLUTION_EXPORT,'按原整卡计划和核对声明摘要导出固定平台回读及核对依据；不请求平台。',schema({'plan_id':string,'expected_event_sha256':{'type':'string','maxLength':64}},['plan_id','expected_event_sha256'])),
         ('commerce_listing_submission_cancel','仅撤销尚未提交的本地整卡计划；不取消平台处理',schema(event,list(event))),
     ]
 
@@ -47,6 +52,16 @@ class ListingSubmissions:
         if decision=='withdrawn'and not historical_read:raise ValueError('listing_release_withdrawn')
         if ready and decision!='acknowledged':raise ValueError('listing_submission_application_review_required')
         if ready:
+            handoff=r['data'].get('trial_handoff')
+            trial_required=r['data'].get('trial_handoff_required') or listing_trial_handoff.required(self.service,plan['target'])
+            current_handoff=listing_trial_handoff.current(self.service,plan) if trial_required or handoff else None
+            if handoff:
+                if not self.releases.trial_handoff_matches(r['data'],current_handoff):
+                    raise ValueError('listing_release_trial_handoff_changed')
+                if handoff['issues']:raise ValueError('listing_submission_trial_handoff_review_required')
+            elif trial_required:
+                raise ValueError('listing_submission_trial_handoff_attachment_required' if current_handoff
+                                 else 'listing_submission_trial_handoff_review_required')
             if plan['missing']:raise ValueError('listing_submission_checks_incomplete')
             owner=self.service.owner_reviews.get(**r['data']['target'])
             if not owner['current']or not all(v['ready']for v in owner['automatic_checks']):raise ValueError('listing_submission_owner_review_required')
@@ -61,6 +76,12 @@ class ListingSubmissions:
             if digest(canonical(v['data']))!=v['sha256']:raise ValueError('listing_submission_integrity')
             v['fresh']=self.live._fresh(v,self.live.config())
         return v
+
+    def probe_after_readback(self, snapshot, observation, credentials):
+        return bool(snapshot and snapshot['fresh'] and observation
+                    and snapshot['data'].get('capture_connection_binding') == self.service.listing_schema.connection(credentials)
+                    and datetime.fromisoformat(snapshot['observed_at']) >= datetime.fromisoformat(observation['observed_at']))
+
     def fetch(self,path,body,c,job):
         sha=None;error=None
         try:
@@ -78,6 +99,8 @@ class ListingSubmissions:
         rows=raw.get('items')if type(raw)is dict else None
         if type(rows)is not list or len(rows)>1:raise ValueError('listing_submission_scope_mismatch')
         if rows:
+            if not historical and listing_trial_handoff.is_new_candidate(case['scope']):
+                raise ValueError('listing_submission_candidate_offer_in_use')
             if rows[0].get('offer_id')!=sku:raise ValueError('listing_submission_scope_mismatch')
             pid=int(identifier(rows[0].get('id')))
             attrs,e=self.fetch(ATTR_PATH,{'filter':{'product_id':[str(pid)]},'limit':1},c,job);evidence.append(e)
@@ -174,7 +197,8 @@ class ListingSubmissions:
             item=dict(id=selected['id'],sha256=selected['sha256'],event_sha256=head['sha256']if head else'',**selected['data'],state=state,fresh=fresh,can_submit=ready and fresh and snap['data']['before_sha256']==selected['data']['before_sha256']and state['status']in ('draft','interrupted_before_dispatch','failed_before_dispatch')and not self.occupied_sku(self.live.config(),selected['data']['sku'],selected['id'],product_id=selected['data']['before'].get('product_id')))
         release_head=self.releases.head(r);release_state=self.releases.state(release_head);obs=release_state['observation']
         readback_ready=bool(obs and obs['import_confirmed']and release_state['read']['status']=='succeeded'and 0<=(datetime.now(timezone.utc)-datetime.fromisoformat(obs['observed_at'])).total_seconds()<=1800)
-        return dict(release_event_sha256=release_head['sha256']if release_head else'',import_readback_confirmed=readback_ready,request_id=request_id,request_sha256=r['sha256'],current=plan['preview_sha256']==r['data']['preview_sha256'],issues=issues,blocked_reason=blocked,ready_to_prepare=ready,before=dict(sha256=snap['sha256'],observed_at=snap['observed_at'],fresh=snap['fresh'],**snap['data'])if snap else None,plan=item,history=[dict(id=ident)for ident in history],worker=worker,external_execution_allowed=False,scope='single_item_product_import_no_stock_write',independent_certification=False)
+        resolution_ready=readback_ready and self.probe_after_readback(snap,obs,self.live.config())
+        return dict(release_event_sha256=release_head['sha256']if release_head else'',import_readback_confirmed=readback_ready,resolution_evidence_ready=resolution_ready,request_id=request_id,request_sha256=r['sha256'],current=plan['preview_sha256']==r['data']['preview_sha256'],issues=issues,blocked_reason=blocked,ready_to_prepare=ready,before=dict(sha256=snap['sha256'],observed_at=snap['observed_at'],fresh=snap['fresh'],**snap['data'])if snap else None,plan=item,history=[dict(id=ident)for ident in history],worker=worker,external_execution_allowed=False,scope='single_item_product_import_no_stock_write',independent_certification=False)
     def prepare(self,request_id,expected_request_sha256,expected_before_sha256,idempotency_key):
         key='prepare:'+self.releases.key('submit-plan',idempotency_key);r=self.releases.request(request_id)
         with self.live.config_lock,self.core.atomic()as db:
@@ -218,8 +242,9 @@ class ListingSubmissions:
                 if self.releases.state(self.releases.head(r))['external']:raise ValueError('listing_submission_reference_present')
                 self.event(p,head['sha256'],'dispatch:'+job,'dispatch_intent',dict(status='submitting',dispatch_started=True));started=True
             with self.live.config_lock:
-                self.releases.credentials(r)
-                raw,response_sha=self.writer(p['data']['body'],c['ozon_client_id'],c['ozon_api_key'])
+                creds=self.releases.credentials(r)
+                client_id,api_key=creds['ozon_client_id'],creds['ozon_api_key']
+            raw,response_sha=self.writer(p['data']['body'],client_id,api_key)
             if type(response_sha)is not str or not re.fullmatch('[a-f0-9]{64}',response_sha):raise ValueError('listing_submission_response_schema')
             task=identifier(raw.get('result',{}).get('task_id'))
         except Exception as exc:error=self.safe(exc)
@@ -227,7 +252,8 @@ class ListingSubmissions:
             head=self.head(p);state=self.state(p)
             if state['status']=='cancelled':return
             before_write=error=='ozon_connect_failed_before_write'
-            status='failed_before_dispatch'if before_write or not started else'unknown'if error else'accepted'
+            rejected=started and error in DETERMINISTIC_REJECTIONS
+            status='failed_before_dispatch'if before_write or not started else'failed_rejected'if rejected else'unknown'if error else'accepted'
             self.event(p,head['sha256'],'result:'+job,'submission_result',dict(status=status,dispatch_started=started and not before_write,task_id=task,error=error,response_sha256=response_sha))
             if started:db.execute('INSERT INTO live_http(job,endpoint,request_sha,response_sha,error,at)VALUES(?,?,?,?,?,?)',(job,WRITE_PATH,p['data']['body_sha256'],response_sha,error,datetime.now(timezone.utc).isoformat()))
             if task and not error:
@@ -253,6 +279,7 @@ class ListingSubmissions:
             if(h['sha256']if h else'')!=expected_release_event_sha256:raise ValueError('listing_submission_conflict')
             observed=self.releases.get(**r['data']['target'],request_id=r['id'])['request'];current=snap['data']['before'];item=p['data']['body']['items'][0]
             if not observed['observation']or not observed['observation']['import_confirmed']or not observed['last_observation_fresh']or observed['read']['status']!='succeeded'or current['kind']!='existing':raise ValueError('listing_submission_fresh_import_proof_required')
+            if not self.probe_after_readback(snap,observed['observation'],c):raise ValueError('listing_submission_probe_after_readback_required')
             if not observed['product_record']or observed['product_record']['entity_id']!=current['product_id']:raise ValueError('listing_submission_scope_mismatch')
             if p['data']['before'].get('product_id')and current['product_id']!=p['data']['before']['product_id']:raise ValueError('listing_submission_scope_mismatch')
             if current['name']!=item['name']or current['currency_code']!=item['currency_code']or Decimal(current['price']or'-1')!=Decimal(item['price']):raise ValueError('listing_submission_result_differs')
@@ -261,8 +288,49 @@ class ListingSubmissions:
                 if current.get(k)!=item[k]:raise ValueError('listing_submission_result_differs')
             def values(rows):return {a['id']:[v['dictionary_value_id']if v['dictionary_value_id']else v['value']for v in a['values']]for a in rows}
             if values(current['attributes'])!=values(item['attributes']):raise ValueError('listing_submission_result_differs')
-            self.event(p,expected_event_sha256,key,sig,dict(status='owner_confirmed',operator=operator.strip(),task_id=observed['external']['task_id'],completion_basis='owner_platform_attestation_not_transport_proof',source_ref=source_ref.strip(),note=note.strip(),observation_sha256=snap['sha256']))
+            receipt=self.releases.completed_readback(r,self.releases.state(h))
+            evidence=dict(application_event_sha256=h['sha256'],
+                          readback=dict(event_id=receipt['id'],sha256=receipt['sha256']),
+                          platform_probe=dict(snapshot_id=snap['id'],sha256=snap['sha256'],observed_at=snap['observed_at']))
+            self.event(p,expected_event_sha256,key,sig,dict(status='owner_confirmed',operator=operator.strip(),dispatch_operator=state['operator'],task_id=observed['external']['task_id'],completion_basis='owner_platform_attestation_not_transport_proof',source_ref=source_ref.strip(),note=note.strip(),observation_sha256=snap['sha256'],completion_evidence=evidence))
         return self.get(r['id'],p['id'])
+
+    def resolution_export(self, plan_id, expected_event_sha256):
+        plan = self.plan(plan_id)
+        head = self.head(plan)
+        if not head or head['sha256'] != expected_event_sha256:
+            raise ValueError('listing_submission_conflict')
+        if not head['intact'] or head['payload']['plan_sha256'] != plan['sha256']:
+            raise ValueError('listing_submission_integrity')
+        declaration = head['payload']['state']
+        references = declaration.get('completion_evidence')
+        if declaration['status'] != 'owner_confirmed' or not references:
+            raise ValueError('listing_submission_resolution_evidence_not_found')
+        request = self.releases.request(plan['data']['request_id'])
+        if request['sha256'] != plan['data']['request_sha256']:
+            raise ValueError('listing_submission_integrity')
+        receipt = references['readback']
+        readback = json.loads(self.releases.export_receipt(request, receipt['event_id'], receipt['sha256'])['content'])
+        if (readback['event']['action'] != 'read_completed' or readback['task_id'] != declaration['task_id']
+                or not readback['adopted'] or not readback['observation']['import_confirmed']):
+            raise ValueError('listing_submission_integrity')
+        probe = references['platform_probe']
+        with self.core.db() as db:
+            row = db.execute('SELECT payload,sha,observed FROM live_snapshots WHERE id=? AND connection=? AND kind=?',
+                             (probe['snapshot_id'], 'submission:' + request['data']['connection_binding'],
+                              'before:' + request['id'])).fetchone()
+        if not row or digest(row[0]) != row[1] or row[1] != probe['sha256'] or row[2] != probe['observed_at']:
+            raise ValueError('listing_submission_integrity')
+        package = dict(schema='commerce-private-listing-owner-resolution-v1',
+                       request=dict(id=request['id'],sha256=request['sha256'],target=request['data']['target']),
+                       plan=dict(id=plan_id,sha256=plan['sha256'],body_sha256=plan['data']['body_sha256']),
+                       owner_declaration=dict(event_id=head['id'],event_sha256=head['sha256'],at=head['created_at'],**declaration),
+                       readback=readback,platform_probe={**probe,'data':json.loads(row[0])},
+                       contains_private_business_data=True,platform_submission_verified=False,external_execution_allowed=False)
+        content = json.dumps(package,ensure_ascii=False,indent=2,sort_keys=True)
+        return dict(filename='listing-owner-resolution-'+plan_id+'.json',content=content,sha256=digest(content),
+                    media_type='application/json;charset=utf-8',external_execution_allowed=False)
+
     def summary(self,request_id):
         with self.core.db()as db:ids=[r[0]for r in db.execute("SELECT id FROM org_artifacts WHERE kind='listing_submit_plan'AND json_extract(payload,'$.request_id')=?ORDER BY created DESC,id DESC",(request_id,))]
         if not ids:return None

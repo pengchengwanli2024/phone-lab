@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'crawlers'))
 from commerce_core import Core
 from collection_jobs import CollectionJobs, load, save, worker_valid
 from collection_state import evolve
@@ -80,10 +81,30 @@ class CollectionQueue(unittest.TestCase):
         self.assertEqual(self.imported, [])
 
     def test_import_failure_is_not_success(self):
+        from job_worker import source_outcome
+        outcome=source_outcome(SOURCE['id'],{'status':'failed','attempts':[
+            {'errors':['duplicate_conflict']},{'errors':['duplicate_conflict']}]})
+        self.assertEqual(outcome['errors'],['duplicate_conflict'])
+        self.assertEqual(outcome['error'],'duplicate_conflict')
         self.jobs.importer=lambda ident: (_ for _ in ()).throw(ValueError('synthetic'))
         job=self.request();self.jobs.work_once()
         self.assertEqual(self.jobs.get(job['id'])['error'], 'collection_import_failed')
         self.assertEqual(self.jobs.get(job['id'])['status'], 'failed')
+        second={**job,'id':'b'*32,'idem':'synthetic-second','attempt':2,
+                'status':'failed','error':'collection_import_failed'}
+        with self.core.db() as db:
+            db.execute('INSERT INTO collection_jobs VALUES (?,?,?,?,?,?,NULL,0)',
+                       (second['id'],second['idem'],second['source'],second['status'],
+                        second['attempt'],json.dumps(second)))
+            self.jobs.alert(db,second)
+        alerts=self.jobs.listing()['alerts']
+        open_alerts=[alert for alert in alerts if alert['status']=='open']
+        self.assertEqual(len(open_alerts),1)
+        self.assertEqual((open_alerts[0]['source'],open_alerts[0]['job_id']),
+                         (SOURCE['id'],second['id']))
+        with self.core.db() as db:
+            self.jobs.resolve(db,{'status':'succeeded','result':{'completed_sources':[SOURCE['id']]}})
+        self.assertFalse([alert for alert in self.jobs.listing()['alerts'] if alert['status']=='open'])
 
     def test_completed_snapshot_import_preserves_capture_and_bypasses_cooldown(self):
         cache=self.root/'cache';data=capsule()

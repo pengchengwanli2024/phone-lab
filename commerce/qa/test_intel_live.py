@@ -114,7 +114,7 @@ class IntelLiveTests(unittest.TestCase):
             if name == 'websockets.sync.client':
                 raise ImportError()
             return original_import(name, *args, **kwargs)
-        with patch('builtins.__import__', side_effect=importing), patch('intel_live.subprocess.run') as run:
+        with patch('builtins.__import__', side_effect=importing), patch('intel_live.Path.is_file', return_value=True), patch('intel_live.subprocess.run') as run:
             run.return_value.returncode = 0
             run.return_value.stdout = json.dumps({'items': [], 'observed_at': 123})
             self.assertEqual(self.live._vessels('synthetic-pipe-only')['observed_at'], 123)

@@ -7,13 +7,14 @@ export function packDocument(html) {
 
 // Keep compressed documents after the executable shell, within the same HTML.
 // Existing HTTP and opaque-frame hosts still consume the identical inline page.
-export function inlineDocuments(template, documents) {
+export function inlineDocuments(template, documents, modules = {}) {
   if(!template.includes('/* INLINE_APP */')||!template.includes('</body>'))throw Error('embedded_template_invalid');
-  const scripts=Object.entries(documents).map(([id,payload])=>{
+  const scripts=Object.entries({...documents,...modules}).map(([id,payload])=>{
     if(!/^[a-z][a-z0-9-]*$/.test(id)||!/^[A-Za-z0-9+/]+={0,2}$/.test(payload))throw Error('embedded_payload_invalid');
     // A marker after the closing data script proves that this block is whole,
     // even while the HTML parser is still receiving a larger following asset.
-    return `<script id="commerce-embedded-${id}" type="application/octet-stream">${payload}</script><template id="commerce-embedded-${id}-complete"></template>`;
+    const module=Object.hasOwn(modules,id)?' data-commerce-module="1"':'';
+    return `<script id="commerce-embedded-${id}"${module} type="application/octet-stream">${payload}</script><template id="commerce-embedded-${id}-complete"></template>`;
   }).join('\n');
   const clean=template.replace(/\n?<!-- COMMERCE_EMBEDDED_DOCUMENTS_START -->[\s\S]*?<!-- COMMERCE_EMBEDDED_DOCUMENTS_END -->\n?/g,'');
   return clean.replace('</body>',()=>`\n<!-- COMMERCE_EMBEDDED_DOCUMENTS_START -->\n${scripts}\n<!-- COMMERCE_EMBEDDED_DOCUMENTS_END -->\n</body>`);

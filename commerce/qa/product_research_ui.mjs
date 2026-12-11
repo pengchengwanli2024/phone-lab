@@ -118,16 +118,17 @@ try{
   const modeGuard=async(blocked)=>{
     await page.getByRole('button',{name:'设置',exact:true}).click();
     const settings=page.getByRole('dialog',{name:'设置',exact:true});
-    // A pointer click in the first frames after showModal() can still be routed to the
-    // sandboxed product iframe underneath. Keyboard input follows focus, which the modal
-    // already owns, so toggle the switch the way a keyboard user does and assert the result.
+    assert.equal(await page.locator('.r-work-area').evaluate(area=>area.inert),true,
+      'A host settings dialog must isolate the embedded product from pointer and focus input');
     const examples=settings.locator('#settings-examples');
-    await examples.focus();await page.keyboard.press('Space');
+    await examples.click();
     assert.equal(await examples.isChecked(),false,'Example-data switch must turn off');
     await settings.getByRole('button',{name:'切换数据范围',exact:true}).waitFor();
     await settings.getByRole('button',{name:'切换数据范围',exact:true}).click();
     const guard=page.getByRole('dialog',{name:blocked?'研究保存尚未确认':'保留当前商品的未保存输入',exact:true});
     await guard.waitFor();
+    assert.equal(await page.locator('.r-work-area').evaluate(area=>area.inert),true);
+    assert.equal(await guard.evaluate(node=>node.contains(document.activeElement)),true);
     assert.equal(await guard.getByRole('button',{name:'放弃修改并继续',exact:true}).count(),blocked?0:1);
     return guard;
   };
@@ -239,6 +240,7 @@ try{
   let guard=await modeGuard(true);
   await guard.getByRole('button',{name:'返回当前编辑',exact:true}).click();
   assert.equal(await page.locator('iframe[title="完整商品内容编辑"]').getAttribute('srcdoc'),frameBefore);
+  assert.equal(await page.locator('.r-work-area').evaluate(area=>area.inert),false);
   assert.equal(await dialog.locator('#pre-original').inputValue(),uncertainOriginal);
   assert.equal(new URL(page.url()).searchParams.get('demo'),'true');
   check('inflight_mode_switch_keeps_original_editor');
@@ -248,6 +250,7 @@ try{
   await dialog.getByText('原保存结果待确认；编辑已暂停，避免重复保存。',{exact:true}).waitFor();
   guard=await modeGuard(true);
   await guard.getByRole('button',{name:'返回当前编辑',exact:true}).click();
+  assert.equal(await page.locator('.r-work-area').evaluate(area=>area.inert),false);
   assert.equal(await dialog.locator('#pre-original').inputValue(),uncertainOriginal);
   assert.equal(await dialog.locator('#pre-original').isDisabled(),true);
   assert.equal(requests.filter(row=>row.tool==='commerce_workspace_research_save').length,beforePending+1,'An unresolved write is never automatically resent');

@@ -60,6 +60,13 @@ test('unavailable entries have inspectable details without selecting or invoking
   assert.match(f.helper.view(),/在宿主中连接后可用/);assert.match(f.helper.view(),/Lovart/);assert.equal(f.checks,0);
   assert.deepEqual(JSON.parse(JSON.stringify(await f.helper.prepare())),{});f.helper.dispose();
 });
+test('installed hosts are shown as executors but cannot masquerade as selectable project capabilities',async()=>{
+  const f=fixture({catalogResponse:()=>({schema:'commerce-copilot-capabilities-v1',modules:[{id:'intelligence',label:'全球情报',description:'已登记模块'}],items:[{id:'executor:hermes',kind:'executor',name:'Hermes 执行端',description:'安装不等于项目接入',status:'installed_not_connected',selectable:false,selection_effect:'execution_entry_only'}],total:1,next_offset:null})});
+  await f.click('toggle');await f.click('tab',{tab:'tools'});const html=f.helper.view();
+  assert.match(html,/Hermes 执行端/);assert.match(html,/已安装 · 未接入/);
+  const row=html.match(/<button[^>]*data-capability-id="executor:hermes"[^>]*>/)?.[0];assert.ok(row);assert.match(row,/disabled/);
+  assert.equal(f.checks,0);assert.deepEqual(JSON.parse(JSON.stringify(await f.helper.prepare())),{});f.helper.dispose();
+});
 test('clear selection invalidates its old receipt and prepares an empty next send',async()=>{
   const f=fixture();await f.click('toggle');await f.click('select',{capabilityId:'mcp:commerce'});await f.click('clear');
   assert.deepEqual(JSON.parse(JSON.stringify(await f.helper.prepare())),{});assert.match(f.helper.view(),/已选 0/);f.helper.dispose();

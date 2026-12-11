@@ -244,7 +244,7 @@ class FactsDraft(unittest.TestCase):
 
     def store_terms(self):
         return {'availability': 'snapshot', 'source': 'own_store_product_queries_not_global_hotterms',
-                'offer_id': 'SYNTHETIC-OFFER-1', 'platform_sku': '5700000001',
+                'offer_id': 'MZ001e', 'platform_sku': '5707098465',
                 'period': {'date_from': '2026-11-08T00:00:00Z', 'date_to': '2026-11-15T00:00:00Z'},
                 'snapshot_sha256': 'f' * 64,
                 'items': [{'query': 'шапка зимняя', 'query_index': 1, 'unique_search_users': 2570},
@@ -258,7 +258,7 @@ class FactsDraft(unittest.TestCase):
         self.assertEqual([k['id'] for k in result['keywords']], ['K-001', 'K-002'])
         origin = result['keyword_candidates'][0]['origin']
         self.assertEqual((origin['kind'], origin['platform_sku'], origin['offer_id'], origin['unique_search_users']),
-                         ('store_search_terms', '5700000001', 'SYNTHETIC-OFFER-1', 2570))
+                         ('store_search_terms', '5707098465', 'MZ001e', 2570))
         self.assertEqual(origin['snapshot_sha256'], 'f' * 64)
         self.assertIs(origin['not_global_hot_terms'], True)
         status = result['keyword_source']
@@ -284,17 +284,17 @@ class FactsDraft(unittest.TestCase):
         self.assertEqual(lineage.audit(doc)['fields'][0]['status'], 'ready')
 
     def reader(self, calls, products=None):
-        products = products if products is not None else [{'sku': 5700000001, 'offer_id': 'SYNTHETIC-OFFER-1'}]
+        products = products if products is not None else [{'sku': 5707098465, 'offer_id': 'MZ001e'}]
 
         def invoke(name, args):
             calls.append((name, dict(args)))
-            if args['query'] == 'SYNTHETIC-OFFER-1':
+            if args['query'] == 'MZ001e':
                 return {'availability': 'snapshot', 'source': 'own_store_product_queries_not_global_hotterms',
                         'period': {'date_from': 'a', 'date_to': 'b'}, 'snapshot_sha256': 'f' * 64,
                         'products': products, 'items': []}
             return {'availability': 'snapshot', 'source': 'own_store_product_queries_not_global_hotterms',
                     'period': {'date_from': 'a', 'date_to': 'b'}, 'snapshot_sha256': 'f' * 64,
-                    'products': products, 'items': [{'query': 'шапка зимняя', 'sku': 5700000001},
+                    'products': products, 'items': [{'query': 'шапка зимняя', 'sku': 5707098465},
                                                     {'query': 'чужая модель', 'sku': 999}]}
         return SimpleNamespace(invoke=invoke)
 
@@ -302,17 +302,17 @@ class FactsDraft(unittest.TestCase):
         calls = []
         service = SimpleNamespace(
             product_evidence=SimpleNamespace(get=lambda case_id: dossier()),
-            catalog=SimpleNamespace(invoke=lambda name, args: dict(catalog(), sku='SYNTHETIC-OFFER-1')),
+            catalog=SimpleNamespace(invoke=lambda name, args: dict(catalog(), sku='MZ001e')),
             ozon_search_terms=self.reader(calls))
         quiet = lineage.invoke('commerce_listing_lineage_facts_draft', {'case_id': 'case-synthetic'}, service)
         self.assertEqual((quiet['keywords'], calls), ([], []))
         asked = lineage.invoke('commerce_listing_lineage_facts_draft',
                                {'case_id': 'case-synthetic', 'include_store_keywords': True}, service)
-        self.assertEqual(calls, [('commerce_ozon_search_terms_search', {'query': 'SYNTHETIC-OFFER-1', 'limit': 100}),
-                                 ('commerce_ozon_search_terms_search', {'query': '5700000001', 'limit': 100})])
+        self.assertEqual(calls, [('commerce_ozon_search_terms_search', {'query': 'MZ001e', 'limit': 100}),
+                                 ('commerce_ozon_search_terms_search', {'query': '5707098465', 'limit': 100})])
         self.assertEqual([k['term'] for k in asked['keywords']], ['шапка зимняя'])
         self.assertEqual((asked['keyword_source']['offer_id'], asked['keyword_source']['platform_sku'],
-                          asked['keyword_source']['sku']), ('SYNTHETIC-OFFER-1', '5700000001', '5700000001'))
+                          asked['keyword_source']['sku']), ('MZ001e', '5707098465', '5707098465'))
 
     def test_missing_or_ambiguous_store_identity_generates_no_keywords(self):
         no_sku = SimpleNamespace(product_evidence=SimpleNamespace(get=lambda case_id: dossier()),
@@ -323,8 +323,8 @@ class FactsDraft(unittest.TestCase):
         calls = []
         ambiguous = SimpleNamespace(
             product_evidence=SimpleNamespace(get=lambda case_id: dossier()),
-            catalog=SimpleNamespace(invoke=lambda name, args: dict(catalog(), sku='SYNTHETIC-OFFER-1')),
-            ozon_search_terms=self.reader(calls, [{'sku': 111, 'offer_id': 'SYNTHETIC-OFFER-1'}, {'sku': 222, 'offer_id': 'SYNTHETIC-OFFER-1'}]))
+            catalog=SimpleNamespace(invoke=lambda name, args: dict(catalog(), sku='MZ001e')),
+            ozon_search_terms=self.reader(calls, [{'sku': 111, 'offer_id': 'MZ001e'}, {'sku': 222, 'offer_id': 'MZ001e'}]))
         result = lineage.invoke('commerce_listing_lineage_facts_draft',
                                 {'case_id': 'case-synthetic', 'include_store_keywords': True}, ambiguous)
         self.assertEqual((result['keywords'], result['keyword_source']['status']), ([], 'ambiguous_store_sku'))

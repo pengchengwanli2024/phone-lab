@@ -58,6 +58,28 @@ def render(package,media=None):
     if not r['connection_current']:body+='<p class="review-warning">原店铺连接已变化，旧引用不能自动用于当前连接。</p>'
     body+=product_overview(p,media)
     body+=section('申请范围与状态',pairs([('平台',target['platform']),('店铺标识',target['store_ref']),('市场',target['market']),('商品工作项',target['case_id']),('保存修订',f['revision']),('本地申请状态',label(r['status'])),('本地审阅决定',label(r['decision'])),('申请创建时刻',r['created_at']),('本系统整卡提交记录',{'not_performed_by_this_system':'未执行','platform_task_received':'已发送并收到平台任务，非可售确认','operator_attested_after_unknown_dispatch':'未知提交后由负责人核对声明，非传输证明','dispatch_outcome_unknown':'已尝试，结果未知，禁止重发'}.get(package['application_submission'],'未知')),('平台发布已核实',r['platform_submission_verified'])]))
+    handoff=r.get('trial_handoff')
+    if handoff:
+        trial_review=handoff['review'];limits=handoff['limits'];offer=handoff['offer']
+        body+=section('已附试销决定',pairs([
+            ('原评审工作项',trial_review['case_id']),('评审编号',trial_review['id']),('评审 SHA-256',trial_review['sha256']),
+            ('试销结论',{'trial':'试销','hold':'暂缓','reject':'淘汰'}[trial_review['decision']]),
+            ('是否仍对应当前评审',r['trial_handoff_current']),('试销数量上限',limits['trial_quantity']),
+            ('评审售价',limits['planned_price']),('评审币种',limits['currency']),
+            ('申请数量',offer['quantity']),('申请售价',offer['price']),('申请币种',offer['currency']),
+            ('关联依据 SHA-256',handoff['sha256']),
+            ('固定决定单文件 SHA-256',r.get('trial_decision_archive_sha256')),
+        ]))
+    elif r.get('trial_handoff_required'):
+        body+=section('试销决定','<p>此申请未附试销决定。整卡提交前须在新申请中附上当前决定单。</p>')
+    delivery=f.get('delivery_review_reference')
+    if delivery:
+        body+=section('交付审阅快照',pairs([
+            ('交付结论',{'save':'待核清单','reviewed':'已记录本地审阅','rejected':'退回修改'}[delivery['decision']]),
+            ('记录时间',delivery['reviewed_at']),('交付审阅编号',delivery['review_id']),
+            ('交付审阅 SHA-256',delivery['review_sha256']),('交付包 SHA-256',delivery['package_sha256']),
+            ('原审阅回执编号',delivery['receipt_id']),
+        ]))
     checks=f['checks'];professional=next((x for x in checks if x['id']=='professional_gate'),None)
     owner=f.get('owner_review')
     gate='尚未通过'if not professional or professional['status']!='prepared'else'经营负责人签收（非独立认证）'if owner and owner.get('current')else'固定版本记为资料已填，独立核查依据仍需另核'
@@ -66,7 +88,18 @@ def render(package,media=None):
         body+=section('负责人核查记录（申请固定版本）',table(['项目','记录'],[('签收方式','经营负责人声明，不属于独立认证'),('核对人',owner['reviewer']),('记录时间',owner['reviewed_at']),('记录状态',owner['status']),('记录 SHA256',owner['review_sha256'])],'负责人核查版本')+table(['核查项','结论','依据','说明'],[(owner['requirements'][k],{'confirmed':'已逐项核对','pending':'待核对','not_applicable':'不适用','rejected':'需修改'}.get(v['status'],v['status']),v['source_ref'],v['note'])for k,v in owner['checks'].items()],'负责人逐项核查依据')+'<p>此记录不授权平台写入；资料变化后须重新核对。</p>')
     submission=r.get('system_submission')
     if submission:
-        body+=section('本系统整卡提交记录',pairs([('记录状态',label(submission['state']['status'])),('单次提交已开始',submission['state']['dispatch_started']),('平台任务',submission['state']['task_id']),('执行人',submission['state']['operator']),('计划 SHA256',submission['plan_sha256']),('请求 SHA256',submission['body_sha256'])])+'<details><summary>准确提交请求（含原属性保留项）</summary><pre>'+e(json.dumps(submission['body'],ensure_ascii=False,indent=2))+'</pre></details><p>平台任务受理、导入完成、审核通过与可售分别核对；此记录不表示商品已可售。</p>')
+        state=submission['state']
+        resolved=state['status']=='owner_confirmed'
+        actor_rows=[('执行人',state.get('dispatch_operator')),('负责人核对人',state['operator'])] if resolved else [('执行人',state['operator'])]
+        body+=section('本系统整卡提交记录',pairs([('记录状态',label(state['status'])),('单次提交已开始',state['dispatch_started']),('平台任务',state['task_id']),*actor_rows,('计划 SHA256',submission['plan_sha256']),('请求 SHA256',submission['body_sha256'])])+'<details><summary>准确提交请求（含原属性保留项）</summary><pre>'+e(json.dumps(submission['body'],ensure_ascii=False,indent=2))+'</pre></details><p>平台任务受理、导入完成、审核通过与可售分别核对；此记录不表示商品已可售。</p>')
+        evidence=state.get('completion_evidence')
+        if evidence:
+            body+=section('负责人当次核对依据',pairs([
+                ('核对声明 SHA-256',submission['event_sha256']),
+                ('原回读事件 SHA-256',evidence['readback']['sha256']),
+                ('后续平台资料 SHA-256',evidence['platform_probe']['sha256']),
+                ('后续平台资料时刻',evidence['platform_probe']['observed_at']),
+            ]))
     observation=r.get('observation');external=r.get('external');read=r['read']
     receipt=pairs([('读取状态',label(read['status'])),('读取错误',read.get('error')),('平台任务编号',external.get('task_id')if external else None),('外部提交依据',external.get('source_ref')if external else None)])
     if observation:

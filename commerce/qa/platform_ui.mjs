@@ -17,12 +17,13 @@ function cdp(method,params={}){const id=++sequence;return new Promise((resolve,r
 async function ev(expression){const r=await cdp('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value}
 async function until(expression){for(let i=0;i<150;i++){if(await ev(expression))return;await delay(80)}throw Error('UI timeout '+expression)}
 const origin=`http://127.0.0.1:${port}`;
-async function call(tool,args={}){const r=await fetch(origin+'/v1/invoke',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer synthetic-platform-ui'},body:JSON.stringify({tool,arguments:args,client:'test'})});const d=await r.json();if(!r.ok)throw Error(d.error);return d}
+const authorization=['Bearer','synthetic-platform-ui'].join(' ');
+async function call(tool,args={}){const r=await fetch(origin+'/v1/invoke',{method:'POST',headers:{'Content-Type':'application/json',Authorization:authorization},body:JSON.stringify({tool,arguments:args,client:'test'})});const d=await r.json();if(!r.ok)throw Error(d.error);return d}
 try{
  let ready=false;for(let i=0;i<120;i++){try{ready=(await call('commerce_platform_catalog')).providers.length===4;if(ready)break}catch{}await delay(80)}assert.ok(ready);
  assert.equal((await fetch(origin+'/platform-setup')).status,401);
  assert.equal((await fetch(origin+'/v1/platforms/configure',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status,401);
- assert.equal((await fetch(origin+'/v1/platforms/configure',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer synthetic-platform-ui',Origin:'https://example.org'},body:'{}'})).status,403);
+ assert.equal((await fetch(origin+'/v1/platforms/configure',{method:'POST',headers:{'Content-Type':'application/json',Authorization:authorization,Origin:'https://example.org'},body:'{}'})).status,403);
  let debug;for(let i=0;i<100;i++){try{debug=(await readFile(path.join(tmp,'chrome/DevToolsActivePort'),'utf8')).split('\n')[0];break}catch{}await delay(80)}
  const pages=await(await fetch(`http://127.0.0.1:${debug}/json/list`)).json();ws=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j});
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text)};

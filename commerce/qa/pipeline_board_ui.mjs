@@ -29,7 +29,7 @@ const stopped=new Promise(resolve=>child.once('close',resolve));let stderr='';ch
 const manifest=()=>readFile(path.join(root,'commerce/web/workbench.sources.json')).then(v=>createHash('sha256').update(v).digest('hex'));
 const result={scope:'Synthetic isolated Chromium; read-only page; no real model, store, payment or message',completed:false,errors:[],external:[],tools:[],checks:[],sourceSha256:await manifest()};
 const check=(name,detail)=>result.checks.push({name,passed:true,...(detail?{detail}:{})});
-const readOnly=new Set(['commerce_catalog_list','commerce_listing_directory','commerce_operating_pipeline_get']);
+const readOnly=new Set(['commerce_catalog_list','commerce_listing_directory','commerce_operating_pipeline_get','commerce_product_identity_list']);
 let browser,page;
 try{
   let ready=false;
@@ -104,6 +104,20 @@ try{
   assert.ok(await page.locator('.r-pipeline-card').count()>=1);
   await page.getByLabel('查找商品').fill('');
   check('search_narrows');
+
+  const kind=page.getByLabel('商品范围');
+  for(const scope of ['candidate','inventory']){
+    await kind.selectOption(scope);
+    const expected=catalog.filter(item=>item.kind===scope).length;
+    assert.equal(await page.locator('.r-pipeline-card').count(),expected);
+    if(!expected){
+      await page.getByRole('button',{name:'清除筛选'}).focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await kind.inputValue(),'all');
+    }
+  }
+  await kind.selectOption('all');
+  check('kind_filter_and_keyboard_reset');
 
   // 7. Opening a card goes to the exact product work item.
   await page.locator('.r-pipeline-open').first().click();

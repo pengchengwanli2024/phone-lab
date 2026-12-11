@@ -28,7 +28,7 @@ export function DashboardPanel({title,icon,action,children,className=''}:{title:
   return <section className={`card r-panel r-dashboard-panel ${className}`}><header><h2><Icon name={icon}/>{title}</h2>{action}</header>{children}</section>;
 }
 export function DashboardChart({dashboard,orders,demo,loading,navigate}:{dashboard?:Dashboard;orders?:OrderSnapshot;demo:boolean;loading:boolean;navigate:(tab:string)=>void}) {
-  const [view,setView]=useState('amount');
+  const [view,setView]=useState(demo?'distribution':'amount');
   return <div className="r-dashboard-chart" data-ai-context={JSON.stringify(view!=='distribution'?salesPageContext(dashboard?.sales_summary,view==='units'?'units':'amount',demo):{section:'order-status',replace_filters:true,source:demo?'local':!orders||orders.data_source==='not_connected'?'unavailable':orders?.stale?'stale':'live',entity:{kind:'chart',id:'order-status'},filters:{platform:'all',store_id:'all',market:'all'},source_refs:{}})}>
     <DashboardPanel title="经营概览" icon="chart" action={<div className="r-chart-switch" role="group" aria-label="经营统计视图"><button aria-pressed={view==='amount'} onClick={()=>setView('amount')}>下单金额</button><button aria-pressed={view==='units'} onClick={()=>setView('units')}>下单件数</button><button aria-pressed={view==='distribution'} onClick={()=>setView('distribution')}>更多统计</button></div>}>
       <div hidden={view==='distribution'}>{demo?<div className="r-demo-chart-empty"><Icon name="chart"/><h3>当前示例未提供逐日趋势</h3><p>汇总指标与平台构成可供查看。</p><Button onClick={()=>setView('distribution')}>查看示例构成</Button></div>:<SalesTrend sales={dashboard?.sales_summary} loading={loading} metric={view==='units'?'units':'amount'} embedded/>}</div>

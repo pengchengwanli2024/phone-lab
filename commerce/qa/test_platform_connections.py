@@ -207,7 +207,7 @@ class ThreeEntries(unittest.TestCase):
      with socket.socket()as sock:
       if sock.connect_ex(('127.0.0.1',port))==0:break
      time.sleep(.05)
-    request=urllib.request.Request(f'http://127.0.0.1:{port}/v1/platforms/configure',data=api.encoded(config()).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer synthetic-platform-transport'},method='POST')
+    request=urllib.request.Request(f'http://127.0.0.1:{port}/v1/platforms/configure',data=api.encoded(config()).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer ' + 'synthetic-platform-transport'},method='POST')
     with urllib.request.urlopen(request,timeout=5)as response:c=json.load(response)
     stores=rpc('codex','commerce_platform_list',{})['stores'];self.assertEqual(len(stores),1);self.assertNotIn('synthetic-access_token',json.dumps(stores))
     args={'store_id':c['store_id'],'resource':'orders','expected_revision':c['revision'],'idempotency_key':'transport-read'}

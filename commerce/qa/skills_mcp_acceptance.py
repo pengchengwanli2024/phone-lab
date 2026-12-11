@@ -21,13 +21,18 @@ def main():
         result=rpc('tools/call',dict(name=name,arguments=args));assert not result.get('isError'),name
         return json.loads(next(v['text'] for v in result['content'] if v['type']=='text'))
     try:
-        rpc('initialize',{'protocolVersion':'2025-11-25'});table=rpc('tools/list',{})['tools'];tools={v['name']:v for v in table if v['name'].startswith('commerce_skills_')};assert len(tools)==14
+        rpc('initialize',{'protocolVersion':'2025-11-25'});table=rpc('tools/list',{})['tools'];tools={v['name']:v for v in table if v['name'].startswith('commerce_skills_')}
+        required = {'readiness','status','search','get','read','prepare','execute','case_get','cases','export','generate','draft_get','draft_cancel','draft_export','draft_review'}
+        assert {'commerce_skills_'+name for name in required} <= tools.keys()
+        assert tools['commerce_skills_readiness']['annotations']['readOnlyHint'] is True
         assert tools['commerce_skills_generate']['annotations']['openWorldHint'] is True
         assert tools['commerce_skills_draft_get']['annotations']['readOnlyHint'] is True
         assert tools['commerce_skills_draft_export']['annotations']['readOnlyHint'] is True
-        checks.append('fresh actual MCP lists all 14 skill APIs and correct model/read-only annotations')
+        checks.append('fresh actual MCP lists the required skill APIs and correct model/read-only annotations')
         status=call('commerce_skills_status');assert status['draft_workflow_entries']==778 and status['offline_adapters']==19
         entry=call('commerce_skills_get',{'skill_id':'sealeap-ebay-category-keywords'})
+        assert entry['integrity'] and entry['skill_text']
+        call('commerce_skills_readiness',{'skill_id':entry['id']})
         case=call('commerce_skills_prepare',dict(skill_id=entry['id'],input=entry['draft_input_template'],synthetic=True,idempotency_key='mcp-workflow-empty-case-v1'))
         item=call('commerce_skills_generate',dict(case_id=case['id'],idempotency_key='mcp-workflow-empty-draft-v1'));assert item['status']=='needs_inputs' and item['result']['model_requested'] is False
         replay=call('commerce_skills_generate',dict(case_id=case['id'],idempotency_key='mcp-workflow-empty-draft-v1'));assert replay['id']==item['id']

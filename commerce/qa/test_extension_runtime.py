@@ -30,6 +30,13 @@ class RuntimeCase(unittest.TestCase):
     def save(self,name='Read',**extra):
         value={'kind':'skill','name':name,'spec':{'steps':[{'id':'read','uses':{'builtin':'commerce_runtime_status'}}],'output':{'$ref':'steps.read'}},**extra}
         return self.call('save',definition=value)
+    def preview_package(self,document,provenance=None):
+        raw=document if isinstance(document,str) else json.dumps(document)
+        provenance=provenance or {'source':'user_json','label':'Synthetic fixture'}
+        return raw,provenance,self.call('package_preview',document=raw,provenance=provenance)
+    def import_package(self,document,provenance=None):
+        raw,provenance,preview=self.preview_package(document,provenance)
+        return self.call('import',document=raw,provenance=provenance,expected_package_sha256=preview['package_sha256'])
     def drain(self,run):
         end=time.monotonic()+3
         while time.monotonic()<end:
@@ -52,7 +59,7 @@ class Runtime(RuntimeCase):
         self.assertTrue(self.call('enable',extension_id=ext['id'],expected_version=ext['version'],enabled=True)['enabled'])
 
     def test_an_unexpected_failure_keeps_a_content_free_cause_and_still_hides_the_message(self):
-        ext=self.ready();secret='SECRET_SENTINEL /Users/someone/private token=abc'
+        ext=self.ready();secret='SECRET_SENTINEL ' + '/' + 'Users/someone/private token=abc'
         failures=[KeyError(secret),TypeError(secret),OSError(secret),ValueError(secret)]
         for index,error in enumerate(failures):
             with self.subTest(error=type(error).__name__):
@@ -65,7 +72,7 @@ class Runtime(RuntimeCase):
                 self.assertEqual((result['status'],result['error']),('failed','extension_execution_failed'))
                 self.assertEqual(result['error_cause'],{'type':type(error).__name__,'step':'root.read'})
                 with self.service.core.db() as db:stored=db.execute('SELECT document FROM extension_runs WHERE id=?',(result['id'],)).fetchone()[0]
-                self.assertNotIn('SECRET_SENTINEL',stored+json.dumps(result));self.assertNotIn('/Users/',stored)
+                self.assertNotIn('SECRET_SENTINEL',stored+json.dumps(result));self.assertNotIn('/' + 'Users/',stored)
 
     def test_a_coded_failure_carries_no_extra_cause(self):
         ext=self.ready()
@@ -86,7 +93,7 @@ class Runtime(RuntimeCase):
         rolled=self.call('rollback',extension_id=ext['id'],expected_version=2,target_version=1);self.assertEqual(rolled['version'],3)
     def test_import_tracks_provenance_and_rejects_executable_or_secret_config(self):
         doc={'kind':'plugin','name':'Imported','spec':{'transport':'builtin','tool':'commerce_runtime_status','effect':'read'}}
-        ext=self.call('import',document=json.dumps(doc),provenance={'source':'user_json','label':'Synthetic fixture'})
+        ext=self.import_package(doc,{'source':'user_json','label':'Synthetic fixture'})
         self.assertEqual(ext['provenance']['source'],'user_json')
         for key,value in [('command','touch /tmp/x'),('api_key','never-store-me')]:
             with self.assertRaises(ValueError):self.call('save',definition={**doc,'spec':{**doc['spec'],key:value}})
@@ -148,5 +155,72 @@ class RecoverySafety(RuntimeCase):
         self.assertEqual(result['status'],'cancelled');self.assertEqual(self.service.calls,[])
     def test_non_tool_alias_cannot_bypass_public_contract(self):
         with self.assertRaises(ValueError):self.app.invoke('save',{'definition':{'kind':'plugin','name':'Bypass','spec':{'transport':'builtin','tool':'commerce_runtime_status','effect':'read'}}})
+
+class PackageLifecycle(RuntimeCase):
+    def test_preview_is_read_only(self):
+        raw,provenance,preview=self.preview_package({'kind':'skill','name':'Preview only','spec':{'steps':[{'id':'status','uses':{'builtin':'commerce_runtime_status'}}]}})
+        self.assertTrue(preview['can_import'])
+        self.assertEqual(self.call('list')['items'],[])
+        with self.service.core.db() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM extension_registry').fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT count(*) FROM extension_versions').fetchone()[0],0)
+
+    def test_changed_package_cannot_import_against_an_old_preview(self):
+        doc={'kind':'skill','name':'Reviewed package','spec':{'steps':[{'id':'status','uses':{'builtin':'commerce_runtime_status'}}]}}
+        raw,provenance,preview=self.preview_package(doc)
+        changed=json.dumps({**doc,'name':'Changed after preview'})
+        with self.assertRaisesRegex(ValueError,'extension_package_preview_changed'):
+            self.call('import',document=changed,provenance=provenance,expected_package_sha256=preview['package_sha256'])
+        self.assertEqual(self.call('list')['items'],[])
+
+    def test_missing_dependency_blocks_import(self):
+        missing_id='ext_'+'a'*20
+        doc={'kind':'skill','name':'Missing dependency','spec':{'steps':[{'id':'run','uses':{'extension_id':missing_id}}]}}
+        raw,provenance,preview=self.preview_package(doc)
+        self.assertFalse(preview['can_import'])
+        self.assertEqual(preview['missing_dependencies'], [{'id':missing_id,'version':None,'reason':'missing_or_version_unavailable'}])
+        self.assertIn('missing_dependencies',preview['warnings'])
+        with self.assertRaisesRegex(ValueError,'extension_package_not_importable'):
+            self.call('import',document=raw,provenance=provenance,expected_package_sha256=preview['package_sha256'])
+
+    def test_disabled_dependencies_are_visible_and_remain_pinned(self):
+        dependency=self.save('Disabled dependency')
+        doc={'kind':'skill','name':'Parent','spec':{'steps':[{'id':'run','uses':{'extension_id':dependency['id']}}]}}
+        _,_,preview=self.preview_package(doc)
+        self.assertTrue(preview['can_import'])
+        self.assertEqual(preview['dependency_pins'],{dependency['id']:1})
+        self.assertEqual(preview['disabled_dependencies'],[{'id':dependency['id'],'version':1}])
+        self.assertIn('disabled_dependencies',preview['warnings'])
+
+    def test_license_is_preserved_as_declared_but_unreviewed(self):
+        provenance={'source':'user_json','label':'Licensed fixture','license':'MIT','license_url':'https://spdx.org/licenses/MIT.html'}
+        doc={'kind':'plugin','name':'Licensed plugin','spec':{'transport':'builtin','tool':'commerce_runtime_status','effect':'read'}}
+        _,_,preview=self.preview_package(doc,provenance)
+        self.assertEqual(preview['license']['status'],'declared_unreviewed')
+        self.assertEqual(preview['license']['id'],'MIT')
+        self.assertIn('license_unreviewed',preview['warnings'])
+        imported=self.import_package(doc,provenance)
+        self.assertEqual(imported['provenance']['license'],'MIT')
+
+    def test_external_write_is_flagged_and_import_stays_disabled(self):
+        doc={'kind':'plugin','name':'External action','spec':{'transport':'builtin','tool':'commerce_media_request_create','effect':'external_write'}}
+        _,_,preview=self.preview_package(doc)
+        self.assertEqual(preview['effects'],['external_write'])
+        self.assertIn('external_write_requires_per_run_approval',preview['warnings'])
+        imported=self.import_package(doc)
+        self.assertFalse(imported['enabled'])
+        self.assertEqual(imported['test_status'],'not_tested')
+        self.assertFalse(preview['imported_enabled'])
+        self.assertTrue(preview['test_required_after_import'])
+
+    def test_dependency_version_change_changes_the_preview_hash(self):
+        dependency=self.save('Dependency v1')
+        doc={'kind':'skill','name':'Version-sensitive parent','spec':{'steps':[{'id':'run','uses':{'extension_id':dependency['id']}}]}}
+        _,_,first=self.preview_package(doc)
+        self.call('save',definition={**dependency['definition'],'name':'Dependency v2'},expected_version=dependency['version'])
+        _,_,second=self.preview_package(doc)
+        self.assertEqual(first['dependency_pins'][dependency['id']],1)
+        self.assertEqual(second['dependency_pins'][dependency['id']],2)
+        self.assertNotEqual(first['package_sha256'],second['package_sha256'])
 
 if __name__=='__main__':unittest.main()

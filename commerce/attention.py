@@ -14,9 +14,11 @@ import time
 
 from agent_runtime.policy import canonical
 
-KINDS = ('unknown', 'failed', 'review', 'input')
+# 'partial' is its own outcome: some sources succeeded, so calling it failed would hide usable results.
+KINDS = ('unknown', 'failed', 'partial', 'review', 'input')
 ITEM_ID = re.compile(r'attention_[a-f0-9]{64}')
-CURSOR = re.compile(r'[0-3]:attention_[a-f0-9]{64}')
+# The key includes the kind's rank; derive the bound from KINDS so a new kind cannot break paging.
+CURSOR = re.compile(r'[0-' + str(len(KINDS) - 1) + r']:attention_[a-f0-9]{64}')
 
 
 def definitions(schema, string):
@@ -29,6 +31,18 @@ def definitions(schema, string):
         ('commerce_attention_close', '核对后关闭一条失败、结果未知或中断的事项；绑定当前版本，不重发、不改变原请求',
          schema({'item_id': string, 'note': {'type': 'string', 'maxLength': 500}}, ['item_id'])),
     ]
+
+
+def research_kind(state):
+    """Which attention kind a research job's state maps to.
+
+    Partial is its own kind: some sources succeeded, so reporting it as failed
+    would hide usable results and invite closing them as a failure.
+    """
+    if state == 'awaiting_input': return 'input'
+    if state == 'unknown': return 'unknown'
+    if state == 'partial': return 'partial'
+    return 'failed'
 
 
 def object_json(value):
@@ -79,7 +93,7 @@ class Attention:
                         if demo is not None and (context.get('demo') is True) != demo:
                             continue
                         state = job['status']
-                        kind = 'input' if state == 'awaiting_input' else 'unknown' if state == 'unknown' else 'failed'
+                        kind = research_kind(state)
                         if state not in ('awaiting_input', 'unknown', 'failed', 'interrupted', 'partial'):
                             continue
                         bound = db.execute('SELECT revision,context_sha FROM copilot_threads WHERE id=?', (job['thread_id'],)).fetchone()
@@ -129,6 +143,38 @@ class Attention:
                         errors.add('agent')
             except sqlite3.Error:
                 errors.add('agent')
+            try:
+                tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if 'extension_runs' in tables:
+                    for rid, status, raw in db.execute("SELECT id,status,document FROM extension_runs WHERE status IN ('failed','interrupted','unknown')"):
+                        try:
+                            run = object_json(raw)
+                            if run.get('test'):
+                                continue
+                            scope = run.get('scope') if isinstance(run.get('scope'), dict) else {}
+                            example = scope.get('demo') is True
+                            if 'demo' not in scope and scope.get('case_id'):
+                                c = db.execute('SELECT scope FROM org_cases WHERE id=?', (scope['case_id'],)).fetchone()
+                                if c:
+                                    example = object_json(c[0]).get('synthetic') is True
+                            if demo is not None and example != demo:
+                                continue
+                            task_id = run.get('task_id')
+                            title = '扩展运行'
+                            if task_id:
+                                trow = db.execute('SELECT payload FROM tasks WHERE id=?', (task_id,)).fetchone()
+                                if trow:
+                                    title = text((object_json(trow[0]).get('input') or {}).get('title')) or title
+                            err = text(run.get('error'), 100)
+                            detail = '执行结果尚未确认，不会自动重发。' if status == 'unknown' else ('扩展运行未完成（' + err + '），请返回原记录核对。' if err else '扩展运行未完成，请返回原记录核对。')
+                            version = [status, err, run.get('finished_at'), run.get('version')]
+                            action = {'type': 'tasks', 'id': task_id} if isinstance(task_id, str) and task_id else {'type': 'tasks', 'id': rid}
+                            result.append(item('extension', rid, 'outcome', version, 'unknown' if status == 'unknown' else 'failed',
+                                               title, detail, action, run_id=rid, task_id=task_id, status=status, demo=example))
+                        except (ValueError, KeyError, TypeError):
+                            errors.add('extension')
+            except sqlite3.Error:
+                errors.add('extension')
             if include_followups:
                 try:result.extend(self.service.followups.attention_items(db, demo))
                 except (sqlite3.Error, ValueError, KeyError, TypeError):errors.add('followup')
@@ -239,7 +285,8 @@ class Attention:
                 raise ValueError('attention_source_unavailable' if errors else 'attention_item_changed')
             # Questions and proposals need an answer or a decision in their own flow, and a
             # submission whose task already exists must be reconciled there.
-            if current['kind'] not in ('unknown', 'failed') or current.get('status') == 'submission_unknown' or current['source'] == 'followup':
+            # A partially complete result is a real outcome the operator may have reviewed.
+            if current['kind'] not in ('unknown', 'failed', 'partial') or current.get('status') == 'submission_unknown' or current['source'] == 'followup':
                 raise ValueError('attention_not_closable')
             prior = (current['source'], current['source_id'], current['kind'], time.time())
             with self.core.db() as db:

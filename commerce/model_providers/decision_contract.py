@@ -16,7 +16,13 @@ def required_read(payload,public_analysis):
     if public_analysis or payload.get('evidence_required')is False:return None
     ctx=context(payload);calculator=ctx.get('calculator')
     if calculator in('unit_economics','restock_plan')and isinstance(ctx.get('input'),dict):name='commerce_'+calculator
-    elif ctx.get('entity',{}).get('kind')=='case':name='commerce_workspace_get'
+    elif ctx.get('entity',{}).get('kind')=='case':
+        # The listing includes the version-bound selection review. A generic
+        # workspace read cannot answer whether the current candidate can trial.
+        question=payload.get('question','')
+        has_listing=any(call['tool']=='commerce_listing_get' for call in payload.get('tools',[]))
+        listing_question=re.search(r'commerce_listing_get|上架草稿|上架审阅|能否试销|可否.{0,4}试销|是否.{0,4}试销',question)
+        name='commerce_listing_get' if has_listing and listing_question else 'commerce_workspace_get'
     else:return None
     return name if not any(o.get('tool')==name for o in payload.get('observations',[]))else None
 

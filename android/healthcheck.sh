@@ -28,6 +28,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="${SCRIPT_DIR}/.healthcheck"
 VIVO="${VIVO:-NEX 3 5G}"
+SERIAL="${SERIAL:-${ANDROID_SERIAL:-}}"
 STRICT_INPUT=0
 
 for arg in "$@"; do
@@ -91,18 +92,21 @@ EOF
   exit 3
 fi
 
+if [ -n "${SERIAL:-}" ]; then
+  # exact first-field comparison: a serial sits at the start of its line, so a
+  # "[[:space:]]<serial>[[:space:]]" regex would reject the correct serial.
+  MATCHED="$(printf '%s\n' "$DEVICES" | awk -v s="$SERIAL" '$1==s {print; exit}')"
+  [ -n "$MATCHED" ] \
+    || fail 1 "attached device is not the expected serial '$SERIAL': $(printf '%s' "$DEVICES")"
+  DEVICES="$MATCHED"
+  COUNT=1
+fi
+
 if [ "$COUNT" -gt 1 ]; then
   red "FAIL: $COUNT devices attached, need exactly one."
   say "$DEVICES"
   say "Disconnect extras, or pin one with: SERIAL=<serial> $0"
   exit 1
-fi
-
-if [ -n "${SERIAL:-}" ]; then
-  # exact first-field comparison: a serial sits at the start of its line, so a
-  # "[[:space:]]<serial>[[:space:]]" regex would reject the correct serial.
-  printf '%s\n' "$DEVICES" | awk -v s="$SERIAL" '$1==s{f=1} END{exit !f}' \
-    || fail 1 "attached device is not the expected serial '$SERIAL': $(printf '%s' "$DEVICES")"
 fi
 
 SERIAL_NUM="$(printf '%s\n' "$DEVICES" | awk '{print $1; exit}')"

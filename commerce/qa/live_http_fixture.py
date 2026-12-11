@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import os
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -12,8 +13,19 @@ from test_live_connections import raw_order
 
 
 def fake_post(path, body, client, key):
-    if path == ozon_reader.ENDPOINTS['stock']:
-        value={'items':[{'product_id':10,'offer_id':'SYN-SKU','stocks':[{'type':'fbs','present':3,'reserved':1,'sku':123}]}],'cursor':''}
+    if path == ozon_reader.ENDPOINTS['sales'] and os.environ.get('COMMERCE_QA_OZON_SALES_DENIED')=='1':
+        raise ozon_reader.ConnectionIssue('ozon_auth_or_permission',403)
+    if path == ozon_reader.ENDPOINTS['OGL'] and (server.STATE / 'fail-order-page').is_file():
+        if body['cursor']:
+            raise ozon_reader.ConnectionIssue('ozon_rate_limited', 429)
+        value={'postings':[raw_order('SYN-PARTIAL')],'has_next':True,'cursor':'next'}
+    elif path == ozon_reader.ENDPOINTS['stock']:
+        quantity = server.STATE / 'restock-stock-value'
+        present = int(quantity.read_text()) if quantity.is_file() else 3
+        stocks = [{'type':'fbs','present':present,'reserved':1,'sku':123}]
+        if (server.STATE / 'stock-add-fbo').is_file():
+            stocks.append({'type':'fbo','present':2,'reserved':0,'sku':124})
+        value={'items':[{'product_id':10,'offer_id':'SYN-SKU','stocks':stocks}],'cursor':''}
     else:
         value={'postings':[raw_order()],'has_next':False,'cursor':''}
     return value, hashlib.sha256(json.dumps(value).encode()).hexdigest()

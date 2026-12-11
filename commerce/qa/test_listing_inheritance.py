@@ -44,6 +44,44 @@ class ListingInheritanceTests(unittest.TestCase):
   for target in [{'platform':'amazon'},{'market':'KZ'},{'store_ref':'another-store'}]:
    with self.subTest(target=target):
     view=self.get(**target);self.assertEqual(view['revision'],0);self.assertEqual(view['field_overrides'],{});self.assertNotEqual(view['payload']['fields']['title'],'One target only')
+ def test_inherited_store_facts_and_checkpoints_stay_with_their_own_target(self):
+  business = self.app.business
+  other = business.template('listing')['document']
+  other['scope'].update(subject_ref=self.cid, store_ref='other-store')
+  other['records'] = [{'key': 'price', 'value': '9999.00'}, {'key': 'title', 'value': 'Other store title'}]
+  foreign = business.import_source(other, 'other-store-content-source')
+  neutral = copy.deepcopy(other)
+  neutral['scope']['store_ref'] = None
+  neutral['records'] = [{'key': 'description', 'value': 'Shared description'}]
+  business.import_source(neutral, 'shared-content-source')
+  connected = copy.deepcopy(other)
+  connected['scope']['store_ref'] = self.app.live.config()['connection_id']
+  connected['records'] = [{'key': 'price', 'value': '72.00'}]
+  business.import_source(connected, 'connected-store-content-source')
+
+  workspace = self.app.product_workspace.get(self.cid)
+  self.app.product_workspace.save(self.cid, 'content',
+   {'source_id': foreign['source_id'], 'fields': {'title': 'Other store edited title'}},
+   workspace['forms']['content']['revision'], workspace['source_sha256'])
+  first = self.get()
+  other_plan = self.get(store_ref='other-store')
+  self.assertEqual(first['payload']['fields']['price'], '239.00')
+  self.assertNotIn('Other store', first['payload']['fields']['title'])
+  self.assertEqual(other_plan['payload']['fields']['price'], '9999.00')
+  self.assertEqual(other_plan['payload']['fields']['title'], 'Other store edited title')
+  self.assertEqual(self.get(store_ref='ozon-live')['payload']['fields']['price'], '72.00')
+  self.assertEqual(self.get(store_ref=connected['scope']['store_ref'])['payload']['fields']['price'], '72.00')
+  for target in [dict(store_ref='unknown-store'), dict(market='KZ'), dict(platform='amazon')]:
+   fields = self.get(**target)['payload']['fields']
+   self.assertEqual(fields['description'], 'Shared description')
+   self.assertEqual(fields['price'], '')
+  self.assertNotEqual(first['base_sha256'], other_plan['base_sha256'])
+  self.save(first)
+  saved = self.save(other_plan)
+  self.assertEqual({row['store_ref']: row['stale'] for row in saved['saved_targets']},
+                   {'synthetic-store': False, 'other-store': False})
+  self.assertTrue(all(not row['stale'] for row in self.app.listings.saved_targets(self.cid, saved['source_sha256'])))
+
  def test_invalid_or_unbound_override_writes_are_rejected_without_checkpoint(self):
   view=self.get()
   for bad in [{'unknown':'x'},{'quantity':True},{'image_refs':['javascript:x']},{'currency':'ruble'}]:

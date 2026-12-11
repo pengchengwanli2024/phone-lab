@@ -8,7 +8,7 @@ type FleetDevice = {
   online: boolean; mode: string; quality: string; width: number; height: number;
   controlling: boolean; control_remaining: number;
   capabilities: { tap: boolean; swipe: boolean; key: boolean; text: string; multi_touch: boolean };
-  error: string; frame_at: number; controllable: boolean; control_reason: string;
+  error: string; frame_at: number; controllable: boolean; control_ready: boolean; control_reason: string;
 };
 type FleetStatus = { devices: FleetDevice[]; control_seconds: number; notice: string };
 type Point = { x: number; y: number };
@@ -82,6 +82,7 @@ export function PhoneFleetPanel({ close, page = false, embedded = false, active 
   const [draft, setDraft] = useState('');
   const [live, setLive] = useState(false);
   const [liveKey, setLiveKey] = useState(0);
+  const [frameFailed, setFrameFailed] = useState<Record<string, boolean>>({});
   const gesture = useRef<{ point: Point; clientX: number; clientY: number; at: number } | null>(null);
   const zeroPolls = useRef(0);
   const lastCount = useRef(0);
@@ -256,7 +257,8 @@ export function PhoneFleetPanel({ close, page = false, embedded = false, active 
   }
 
   const count = status?.devices.length || 0;
-  const label = !device ? '' : !device.online ? '已断开' : device.error ? '画面延迟' : device.controlling ? '本任务控制中' : device.kind === 'ios' ? (device.controllable ? 'WDA 可控制' : '只读预览') : '只读预览';
+  const wdaFailed = device?.kind === 'ios' && device.control_reason === 'wda_start_failed';
+  const label = !device ? '' : !device.online ? '已断开' : device.error ? (wdaFailed ? 'WDA 不可用' : '画面延迟') : device.controlling ? '本任务控制中' : device.kind === 'ios' ? (device.controllable ? 'WDA 可控制' : '只读预览') : '只读预览';
   const tone = !device ? 'gray' : !device.online || device.error ? 'warning' : device.controlling ? 'success' : 'gray';
   const ratio = device && device.width && device.height ? (device.width / device.height) : 1080 / 2256;
   const frameStyle = { aspectRatio: String(ratio) };
@@ -266,7 +268,7 @@ export function PhoneFleetPanel({ close, page = false, embedded = false, active 
   return <dialog ref={dialog} open={page || undefined} className={'r-phone-dialog' + (page ? ' r-phone-page-dialog' : '') + (embedded ? ' is-embedded' : '')} aria-label="多手机画面与控制" onClick={event => { if (!page && event.target === event.currentTarget) void closePanel(); }} onCancel={event => { event.preventDefault(); if (!page) void closePanel(); }} onClose={() => { if (!page && !controlling.current) closeRef.current(); }}>
     <div className="r-phone-shell">
       <header className="r-phone-head">
-        <div className="r-phone-title"><span className="r-phone-title-icon"><Icon name="phone" /></span><div><Title>{selected ? device?.label || '手机' : '手机墙'}</Title><small>{browserHandoff ? '手机画面与控制在本机浏览器中使用' : selected ? (device?.kind === 'ios' ? (device?.controllable ? 'iPhone · WDA 控制' : 'iPhone · 本机只读预览') : 'Android · 本机直连') : status ? '自动发现 · 当前 ' + count + ' 台 · 画面不录制、不落盘' : '设备状态' + (error ? '暂未读到' : '读取中') + ' · 画面不录制、不落盘'}</small></div></div>
+        <div className="r-phone-title"><span className="r-phone-title-icon"><Icon name="phone" /></span><div><Title>{selected ? device?.label || '手机' : '手机墙'}</Title><small>{browserHandoff ? '手机画面与控制在本机浏览器中使用' : selected ? (device?.kind === 'ios' ? (wdaFailed ? 'iPhone · WDA 启动失败' : device?.controllable ? 'iPhone · WDA 控制' : 'iPhone · 本机只读预览') : 'Android · 本机直连') : status ? '自动发现 · 当前 ' + count + ' 台 · 画面不录制、不落盘' : '设备状态' + (error ? '暂未读到' : '读取中') + ' · 画面不录制、不落盘'}</small></div></div>
         <div className="r-phone-head-actions">
           {!selected && !browserHandoff && <Button onClick={() => window.location.reload()} disabled={busy}>刷新</Button>}
           {selected && <Button onClick={() => void backToWall()} disabled={busy}>全部手机</Button>}
@@ -278,10 +280,10 @@ export function PhoneFleetPanel({ close, page = false, embedded = false, active 
         {!status ? <div className="r-phone-fleet-empty" role={error ? 'alert' : 'status'}><Icon name="phone" /><strong>{error ? '设备状态暂不可用' : '正在发现手机…'}</strong><p>{error || '正在读取本机设备连接状态。'}</p>{error && <p>设备数量尚未确认。</p>}</div> : count === 0 ? <div className="r-phone-fleet-empty"><Icon name="phone" /><strong>未发现手机</strong><p>用 USB 连接 Android 并开启 USB 调试，或让 iPhone 与本机配对。连接后会自动出现，不需要重启工作台。</p></div> : <div className="r-phone-fleet-grid">
           {status?.devices.map(item => <button key={item.id} className={'r-phone-card ' + (item.controlling ? 'is-controlling' : '')} onClick={() => { setSelected(item.id); setActionError(''); }} aria-label={'查看 ' + item.label}>
             <div className="r-phone-card-screen" style={item.width && item.height ? { aspectRatio: String(item.width / item.height) } : undefined}>
-              {item.online ? <><span className="r-phone-card-connecting">{item.kind === 'ios' ? 'iPhone 画面连接中…' : '画面连接中…'}</span><img src={wallpaper(item, tick)} alt={item.label + ' 画面'} loading="lazy" /></> : <span className="r-phone-card-offline"><Icon name="phone" />已断开</span>}
+              {item.online ? <><span className="r-phone-card-connecting">{frameFailed[item.id] ? '画面暂未返回 · 请点亮手机或核对连接' : item.kind === 'ios' ? 'iPhone 画面连接中…' : '画面连接中…'}</span><img src={wallpaper(item, tick)} alt={frameFailed[item.id] ? '' : item.label + ' 画面'} style={frameFailed[item.id] ? { opacity: 0 } : undefined} onLoad={() => setFrameFailed(prev => prev[item.id] ? { ...prev, [item.id]: false } : prev)} onError={() => setFrameFailed(prev => prev[item.id] ? prev : { ...prev, [item.id]: true })} loading="lazy" /></> : <span className="r-phone-card-offline"><Icon name="phone" />已断开</span>}
               <span className="r-phone-card-tag">{item.kind === 'ios' ? (item.controllable ? 'iPhone · WDA' : 'iPhone · 只读') : item.controlling ? '控制中' : 'Android'}</span>
             </div>
-            <div className="r-phone-card-meta"><strong>{item.label}</strong><small>{item.model}{item.width ? ' · ' + item.width + '×' + item.height : ''}</small><span className={'r-phone-card-state ' + (item.controlling ? 'active' : item.online ? '' : 'offline')}>{item.controlling ? '本任务控制中' : item.online ? (item.error ? '画面延迟' : item.controllable ? '可控制' : '只读预览') : '未连接'}</span></div>
+            <div className="r-phone-card-meta"><strong>{item.label}</strong><small>{item.model}{item.width ? ' · ' + item.width + '×' + item.height : ''}</small><span className={'r-phone-card-state ' + (item.controlling ? 'active' : item.online ? '' : 'offline')}>{item.controlling ? '本任务控制中' : item.online ? (item.control_reason === 'wda_start_failed' ? 'WDA 启动失败' : item.error ? '画面延迟' : item.controllable ? '可控制' : '只读预览') : '未连接'}</span></div>
           </button>)}
         </div>}
         {(status || !error) && <p className="r-phone-fleet-note">{error && status ? '以上为上次成功读取的设备；当前连接状态待复验。' : status?.notice || '正在发现手机…'}</p>}
@@ -290,7 +292,8 @@ export function PhoneFleetPanel({ close, page = false, embedded = false, active 
           <div className={'r-phone-stage ' + (device?.controlling ? 'is-controlling' : '')}>
             <div className="r-phone-frame" style={frameStyle} tabIndex={device?.controlling ? 0 : -1} onPointerDown={down} onPointerUp={up} onPointerCancel={() => { gesture.current = null; }} onKeyDown={onKeyDown}>
               {device?.online ? <>
-                <img className="r-phone-still" src={wallpaper(device, tick)} alt={device.label + ' 静态画面'} />
+                {frameFailed[device.id] && <div className="r-phone-placeholder"><Icon name="phone" /><strong>画面暂未返回</strong><span>请点亮手机屏幕或核对 USB / WDA 连接</span></div>}
+                <img className="r-phone-still" src={wallpaper(device, tick)} alt={frameFailed[device.id] ? '' : device.label + ' 静态画面'} style={frameFailed[device.id] ? { opacity: 0 } : undefined} onLoad={() => setFrameFailed(prev => prev[device.id] ? { ...prev, [device.id]: false } : prev)} onError={() => setFrameFailed(prev => prev[device.id] ? prev : { ...prev, [device.id]: true })} />
                 {device.kind === 'android' && live && <img className="r-phone-live" src={'/phone/fleet/stream?id=' + encodeURIComponent(device.id) + '&v=' + liveKey} alt={device.label + ' 实时画面'} onError={() => setLive(false)} />}
               </> : <div className="r-phone-placeholder"><Icon name="phone" /><strong>手机未连接</strong><span>重新连接 USB 后会恢复</span></div>}
             </div>
@@ -299,8 +302,9 @@ export function PhoneFleetPanel({ close, page = false, embedded = false, active 
         </div>
         <aside className="r-phone-side">
           <section className="r-phone-block"><h3>控制</h3>
-            {!device?.controllable ? <p>这台 iPhone 当前只读；控制需要本机 WDA 和 USB 连接。</p> : <>
+            {!device?.controllable ? <p>{device?.control_reason === 'wda_start_failed' ? 'WDA 启动失败；请检查 iPhone 的开发者证书、Provisioning Profile、USB 连接和 Automation Running。' : '这台 iPhone 当前只读；控制需要本机 WDA 和 USB 连接。'}</p> : <>
               <p>{device?.controlling ? 'WDA 控制期间 iPhone 会显示 Automation Running；结束、关闭或 90 秒无操作会自动释放。' : (device?.kind === 'ios' ? 'iPhone 通过 WDA 控制，点击/滑动/主页/文字可用，但延迟高于 Android。' : '默认只读。开始控制后才会向这台手机发送点击、按键或文字。')}</p>
+              {device?.kind === 'ios' && !device.control_ready && <p>WDA 当前未运行；开始控制时会尝试启动。</p>}
               <div className="r-phone-actions">{device?.controlling ? <Button onClick={() => void stopControl()} disabled={busy}>结束控制</Button> : <Button onClick={() => void startControl()} disabled={busy || !device?.online}>开始控制</Button>}</div>
               <div className="r-phone-keys">{(device?.kind === 'ios' ? iosKeys : keys).map(([name, key]) => <Button key={key} onClick={() => void send({ action: 'key', key })} disabled={busy || !device?.controlling}>{name}</Button>)}</div>
               <form onSubmit={event => void submitText(event)}><label className="ui-field">发送文字<input type="text" value={draft} onChange={event => setDraft(event.target.value)} maxLength={200} placeholder="英文、数字、符号" disabled={!device?.controlling || busy} /></label><div className="r-phone-actions"><Button type="submit" disabled={!device?.controlling || busy || !draft.trim()}>发送</Button></div></form>

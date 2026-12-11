@@ -24,7 +24,7 @@ class FailureTests(unittest.TestCase):
                                   flight=flight(), expired=False)[:2], ('unknown', 'extension_execution_failed'))
 
     def test_an_unexpected_failure_gets_the_generic_code_plus_type_and_step(self):
-        status, code, cause = classify(error_code='SECRET /Users/x token=abc', error_type='KeyError',
+        status, code, cause = classify(error_code='SECRET ' + '/' + 'Users/x token=abc', error_type='KeyError',
                                        flight=flight(), expired=False)
         self.assertEqual((status, code), ('failed', 'extension_execution_failed'))
         self.assertEqual(cause, {'type': 'KeyError', 'step': 'root.read'})

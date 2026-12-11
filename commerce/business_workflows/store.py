@@ -261,28 +261,105 @@ class BusinessWorkflows:
                 return receipt
             return self._once(db,idempotency_key,{'action':'review','draft_id':draft_id,'sha256':expected_sha256,'decision':decision,'confirmed':confirmed,'note':note},make)
 
-    def source_summaries(self,synthetic):
-        """Current head of the latest 500 sources in one read; same rows as source()."""
+    def source_summaries(self,synthetic,*,scope=None,kinds=(),origin_ref=None):
+        """Read the latest 500 matching source heads with the source() metadata."""
         if type(synthetic) is not bool:raise ValueError('business_invalid_mode')
+        filters=["(v.document IS NULL OR json_extract(v.document, '$.synthetic')=?)"]
+        parameters=[synthetic]
+        for field,value in (scope or {}).items():
+            filters.append('json_extract(v.document, ?)=?')
+            parameters.extend((f'$.scope.{field}',value))
+        if kinds:
+            placeholders=','.join('?' for _ in kinds)
+            filters.append(f"json_extract(v.document, '$.kind') IN ({placeholders})")
+            parameters.extend(kinds)
+        if origin_ref is not None:
+            filters.append("json_extract(v.document, '$.origin_ref')=?")
+            parameters.append(origin_ref)
+        where=' AND '.join(filters)
         with self.core.db() as db:
-            rows=db.execute('SELECT h.id,v.version,v.sha256,v.document FROM business_source_heads h LEFT JOIN business_source_versions v ON v.id=h.id AND v.version=h.version ORDER BY h.rowid DESC LIMIT 500').fetchall()
-        at=time.time();sources=[]
-        for ident,version,sha,raw in rows:
-            if raw is None:raise ValueError('business_source_not_found')
-            d=json.loads(raw)
-            if d['synthetic']==synthetic:
-                sources.append({'id':ident,'version':version,'sha256':sha,'fresh':stamp(d['valid_until'])>at,'provenance':'operator_import_unverified',
-                                **{k:d[k] for k in ('kind','scope','label','origin_ref','observed_at','valid_until','synthetic')},'record_count':len(d['records'])})
-        return sources
+            rows=db.execute(f"""
+                SELECT h.id,v.version,v.sha256,v.document
+                FROM business_source_heads h
+                LEFT JOIN business_source_versions v ON v.id=h.id AND v.version=h.version
+                WHERE {where}
+                ORDER BY h.rowid DESC LIMIT 500
+            """, parameters).fetchall()
+        at=time.time()
+        return [self._source_summary(row,at) for row in rows]
 
-    def listing(self,synthetic):
-        sources=self.source_summaries(synthetic)
+    @staticmethod
+    def _source_summary(row,at):
+        ident,version,sha,raw=row
+        if raw is None:raise ValueError('business_source_not_found')
+        d=json.loads(raw)
+        return {'id':ident,'version':version,'sha256':sha,'fresh':stamp(d['valid_until'])>at,'provenance':'operator_import_unverified',
+                **{k:d[k] for k in ('kind','scope','label','origin_ref','observed_at','valid_until','synthetic')},'record_count':len(d['records'])}
+
+    def product_fact_summaries(self,product_keys):
+        """Read current fact heads in one batch, with the limit applied to each product."""
+        by_product={key:[] for key in product_keys}
+        if not by_product:return by_product
         with self.core.db() as db:
-            drafts=[r[0] for r in db.execute('SELECT id FROM business_drafts ORDER BY created DESC LIMIT 500')]
+            rows=db.execute("""
+                WITH matched AS (
+                    SELECT h.id, v.version, h.rowid AS head_row,
+                           json_extract(v.document, '$.synthetic') AS synthetic,
+                           json_extract(v.document, '$.scope.platform') AS platform,
+                           json_extract(v.document, '$.scope.subject_ref') AS subject_ref
+                    FROM business_source_heads h
+                    JOIN business_source_versions v ON v.id=h.id AND v.version=h.version
+                    WHERE json_extract(v.document, '$.kind')='facts'
+                ), ranked AS (
+                    SELECT *, row_number() OVER (
+                        PARTITION BY synthetic, platform, subject_ref ORDER BY head_row DESC
+                    ) AS source_rank
+                    FROM matched
+                    WHERE (synthetic, platform, subject_ref) IN (
+                        SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]')
+                        FROM json_each(?)
+                    )
+                )
+                SELECT v.id,v.version,v.sha256,v.document FROM ranked r
+                JOIN business_source_versions v ON v.id=r.id AND v.version=r.version
+                WHERE r.source_rank<=500 ORDER BY r.head_row DESC
+            """, (encoded(list(by_product)),)).fetchall()
+        at=time.time()
+        for row in rows:
+            source=self._source_summary(row,at)
+            scope=source['scope']
+            by_product[(source['synthetic'],scope['platform'],scope['subject_ref'])].append(source)
+        return by_product
+
+    def drafts(self,synthetic,*,scope=None,kind=None):
+        if type(synthetic) is not bool:raise ValueError('business_invalid_mode')
+        filters=["json_extract(document, '$.synthetic')=?"]
+        parameters=[synthetic]
+        for field,value in (scope or {}).items():
+            filters.append('json_extract(document, ?)=?')
+            parameters.extend((f'$.scope.{field}',value))
+        if kind is not None:
+            filters.append("json_extract(document, '$.kind')=?")
+            parameters.append(kind)
+        where=' AND '.join(filters)
+        with self.core.db() as db:
+            ids=[row[0] for row in db.execute(f"""
+                SELECT id FROM business_drafts WHERE {where}
+                ORDER BY created DESC, rowid DESC LIMIT 500
+            """, parameters)]
+        return [self.get(ident) for ident in ids]
+
+    def listing(self,synthetic,order_source_scope=None):
+        if order_source_scope is not None:
+            if type(order_source_scope) is not dict or set(order_source_scope)!={'platform','store_ref','subject_ref'}:
+                raise ValueError('business_invalid_scope')
+            for value in order_source_scope.values():text(value)
+        kinds=('conversation','facts') if order_source_scope is not None else ()
+        sources=self.source_summaries(synthetic,scope=order_source_scope,kinds=kinds)
         items=[]
-        for ident in drafts:
-            d=self.get(ident);env=d['draft']
-            if env['synthetic']==synthetic:items.append({'id':ident,'kind':env['kind'],'scope':env['scope'],'status':d['status'],'created_at':d['created_at'],'draft_sha256':env['draft_sha256']})
+        for d in self.drafts(synthetic):
+            env=d['draft']
+            items.append({'id':d['id'],'kind':env['kind'],'scope':env['scope'],'status':d['status'],'created_at':d['created_at'],'draft_sha256':env['draft_sha256']})
         return {'sources':sources,'drafts':items,'synthetic':synthetic,'external_execution_allowed':False,'automatic_platform_intake':False,'notice':'本机导入资料未独立核实；本地审阅不会触发平台写操作。列表最多各500项。'}
 
     def export(self,draft_id):

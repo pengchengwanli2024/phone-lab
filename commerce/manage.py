@@ -9,13 +9,14 @@ import sys
 import time
 import urllib.request
 import webbrowser
-from runtime import ROOT, STATE, PORT, ensure, health, request, token
+from runtime import ROOT, STATE, PORT, ensure, health, open_loopback, request, token
 
 
-def backup():
-    folder=STATE/'backups';folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+def backup(state=None):
+    state = STATE if state is None else Path(state)
+    folder=state/'backups';folder.mkdir(mode=0o700,parents=True,exist_ok=True)
     folder.chmod(0o700)
-    source=STATE/'commerce.sqlite'
+    source=state/'commerce.sqlite'
     if not source.is_file():raise ValueError('database_not_initialized')
     name='commerce-'+str(time.time_ns())+'.sqlite'
     path=folder/name
@@ -55,23 +56,49 @@ def doctor():
     return result
 
 
+HEALTH_EXIT={'ok':0,'unknown':1,'warning':1,'critical':2}
+
+
+def health_exit(status):
+    """Exit code for the health command; an unrecognised status must not look healthy."""
+    return HEALTH_EXIT.get(status,1)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command',choices=['start','serve','open','doctor','backup','restore-drill'])
+    parser.add_argument('command',choices=['start','serve','open','doctor','backup','restore-drill','health'])
+    parser.add_argument('--backup-file',help='restore-drill: verify this existing private backup filename')
     args=parser.parse_args()
+    if args.backup_file is not None and args.command!='restore-drill':
+        parser.error('--backup-file requires restore-drill')
     if args.command=='serve':
         os.execv(sys.executable,[sys.executable,str(ROOT/'server.py')])
     if args.command in ('start','open'):ensure()
     if args.command=='start':result={'status':'ready','origin':f'http://127.0.0.1:{PORT}'}
     elif args.command=='doctor':result=doctor()
     elif args.command=='backup':result=backup()
+    elif args.command=='health':
+        # For a scheduler or a human: exit 0 ok, 1 needs attention, 2 broken. Never writes.
+        try:value=request('commerce_operating_health_get',{})
+        except Exception:
+            print(json.dumps({'status':'unavailable','next_action':'run python3 commerce/manage.py doctor'}));return 2
+        attention=[{'status':c['status'],'label':c['label'],'detail':c['detail']}for c in value['checks']if c['status']!='ok']
+        print(json.dumps({**value,'attention':attention},ensure_ascii=False))
+        return health_exit(value['status'])
     elif args.command=='restore-drill':
         # Offline proof that the newest automatic backup restores and can be read.
         import backup_restore
-        result=backup_restore.drill(STATE)
+        source=None
+        if args.backup_file is not None:
+            if not (backup_restore.MANUAL.fullmatch(args.backup_file) or backup_restore.AUTO.fullmatch(args.backup_file)):
+                parser.error('expected a commerce backup filename')
+            source=STATE/'backups'/args.backup_file
+        result=backup_restore.drill(STATE,backup=source)
+        # Keep the outcome so the health check can report restorability, not just that a file exists.
+        backup_restore.record(STATE,result)
     else:
         req=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/connections/ticket',data=b'{}',headers={'Content-Type':'application/json','Authorization':'Bearer '+token()})
-        with urllib.request.urlopen(req,timeout=5)as response:ticket=json.load(response)['ticket']
+        with open_loopback(req,timeout=5)as response:ticket=json.load(response)['ticket']
         if not webbrowser.open(f'http://127.0.0.1:{PORT}/open?ticket='+ticket):raise ValueError('browser_open_failed')
         result={'status':'opened','authentication':'single_use_local_ticket'}
     print(json.dumps(result,ensure_ascii=False))

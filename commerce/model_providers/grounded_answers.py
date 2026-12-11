@@ -32,6 +32,11 @@ def answer_text(payload):
             '感谢配合，期待您的回复。\n[署名]')
     for observation in reversed(observations):
         data=observation.get('data',{});tool=observation.get('tool');ref=observation['id']
+        if tool=='commerce_listing_get' and '试销' in question:
+            review=data.get('selection_review') or {}
+            if review.get('current') and review.get('decision')=='hold':
+                gaps='；'.join(review.get('gaps',[]))
+                return f'当前选品审阅为暂缓，尚不能开始试销。依据 {ref}。'+(f'待核项目：{gaps}。' if gaps else '')
         if tool in('commerce_unit_economics','commerce_restock_plan'):
             fields,_=labels()
             if data.get('status')=='HOLD':

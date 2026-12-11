@@ -50,6 +50,31 @@ class Workflows(unittest.TestCase):
         with self.app.core.db() as db:db.execute('DELETE FROM business_source_versions WHERE id=?',(first['source_id'],))
         with self.assertRaisesRegex(ValueError,'business_source_not_found'):self.w.source_summaries(True)
 
+    def test_newer_other_mode_cannot_displace_source_or_draft(self):
+        draft, source, _, content = self.price()
+        other, _ = self.source('price', 'other', synthetic=False)
+        for citation in content['citations'].values():
+            citation['source_id'] = other['source_id']
+        other_draft = self.call('draft', kind='price', source_ids=[other['source_id']],
+                                content=content, idempotency_key='other-draft')
+        with self.app.core.db() as db:
+            for n in range(501):
+                ident = f'other-mode-{n}'
+                db.execute("""
+                    INSERT INTO business_source_versions
+                    SELECT ?, version, sha256, document, created
+                    FROM business_source_versions WHERE id=?
+                """, (ident, other['source_id']))
+                db.execute('INSERT INTO business_source_heads VALUES (?, 1)', (ident,))
+                db.execute("""
+                    INSERT INTO business_drafts
+                    SELECT ?, document, parent_id, created+1
+                    FROM business_drafts WHERE id=?
+                """, (ident, other_draft['id']))
+        result = self.call('list', synthetic=True)
+        self.assertEqual([s['id'] for s in result['sources']], [source['source_id']])
+        self.assertEqual([d['id'] for d in result['drafts']], [draft['id']])
+
     def test_real_intake_is_not_seeded_and_modes_never_mix(self):
         self.assertEqual(self.call('list',synthetic=False)['sources'],[])
         s,d=self.source();self.assertEqual(len(self.call('list',synthetic=True)['sources']),1)

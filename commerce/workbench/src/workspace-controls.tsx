@@ -9,7 +9,7 @@ export function initialDataMode(search: URLSearchParams, read = () => localStora
 }
 
 export function ThemeControl({ id, theme, busy, change }: { id: string; theme: Theme; busy: boolean; change: (theme: Theme) => void }) {
-  return <span className="r-theme-control"><label className="sr-only" htmlFor={id}>界面主题</label><select id={id} value={theme} disabled={busy} onChange={event => change(event.target.value as Theme)}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><Icon name="chevronDown" /></span>;
+  return <span className="r-theme-control" data-theme={theme}><label className="sr-only" htmlFor={id}>界面主题</label><Icon name="theme" /><select id={id} value={theme} disabled={busy} onChange={event => change(event.target.value as Theme)}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select><Icon name="chevronDown" /></span>;
 }
 
 export function WorkspaceSettings({ theme, themeBusy, changeTheme, demo, changeDemo, close, error, connections, pinned = false, changePinned }: { pinned?: boolean; changePinned?: (value: boolean) => void; connections?: () => void; theme: Theme; themeBusy: boolean; changeTheme: (theme: Theme) => void; demo: boolean; changeDemo: (demo: boolean) => void; close: () => void; error: string }) {

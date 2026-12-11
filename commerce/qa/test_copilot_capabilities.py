@@ -23,6 +23,38 @@ class Capabilities(unittest.TestCase):
         self.assertIn('intelligence',[m['id'] for m in value['modules']])
         self.assertTrue(any(row['kind']=='skill' for row in value['items']))
         self.assertIn('mcp:commerce',[row['id'] for row in value['items']])
+        executors=[row for row in value['items'] if row['kind']=='executor']
+        self.assertEqual({row['id'] for row in executors},{'executor:dsh','executor:hermes','executor:codex'})
+        self.assertTrue(all(not row['selectable'] for row in executors))
+        self.assertFalse(value['external_execution_allowed'])
+
+    def test_executor_installation_is_not_reported_as_project_access(self):
+        sample={'hosts':[
+            {'id':'dsh','name':'Harness','eligible':True,'available':True,'project_registered':False,'provider':'synthetic','model':'synthetic','route_sha256':'a'*64},
+            {'id':'hermes','name':'Hermes','eligible':False,'available':False,'project_registered':True,'provider':None,'model':None,'route_sha256':None},
+            {'id':'codex','name':'Codex','eligible':False,'available':False,'project_registered':False,'provider':None,'model':None,'route_sha256':None},
+        ]}
+        with patch.object(self.app.host_execution,'routing_get',return_value=sample):
+            rows={row['id']:row for row in self.choices._registry() if row['kind']=='executor'}
+        self.assertEqual(rows['executor:dsh']['status'],'installed_not_connected')
+        self.assertEqual(rows['executor:hermes']['status'],'not_connected')
+        self.assertEqual(rows['executor:codex']['status'],'not_detected')
+        self.assertTrue(all(not row['selectable'] for row in rows.values()))
+
+    def test_registered_and_live_executor_is_available_without_becoming_a_tool_grant(self):
+        route=self.app.host_execution.register('dsh','synthetic-provider','synthetic-model')
+        value=self.choices.check(self.scope,['mcp:commerce'])
+        with patch.object(self.app.host_execution,'routing_get',return_value={
+            'hosts':[{'id':'dsh','name':'Harness','eligible':True,'available':True,'project_registered':True,
+                      'provider':'synthetic-provider','model':'synthetic-model','route_sha256':route['route_sha256']},
+                     {'id':'hermes','name':'Hermes','eligible':False,'available':False,'project_registered':False,
+                      'provider':None,'model':None,'route_sha256':None},
+                     {'id':'codex','name':'Codex','eligible':False,'available':False,'project_registered':False,
+                      'provider':None,'model':None,'route_sha256':None}]}):
+            row=next(item for item in self.choices._registry() if item['id']=='executor:dsh')
+        self.assertEqual(row['status'],'available')
+        self.assertFalse(row['selectable'])
+        self.assertNotIn('executor:dsh',value['capability_ids'])
         self.assertFalse(value['external_execution_allowed'])
 
     def test_check_and_freeze_bind_exact_scope_and_registry_versions(self):
@@ -47,10 +79,20 @@ class Capabilities(unittest.TestCase):
 
     def test_skill_freeze_reads_only_the_selected_pinned_source(self):
         entry=next(iter(self.app.skills.entries.values()));ident='skill:'+entry['id']
-        with patch.object(self.app.skills,'get',return_value={**entry,'integrity':True,'skill_text':'Synthetic method; not permission'}) as read:
+        contract={
+            'sha256':'c'*64,'source_sha256':entry['source_sha256'],
+            'required_scope':['marketplace'],'minimum_fact_count':1,
+            'source_requirements':[{'id':'I1','kind':'inputs','text':'Synthetic required input'}],
+            'sections':['scope_and_inputs'],'acceptance':['exact_source_and_contract_binding'],
+            'source_requirement_review':'pending_review','model_scope':'evidence_bound_draft_only',
+        }
+        with patch.object(self.app.skills,'get',return_value={**entry,'integrity':True,'skill_text':'Synthetic method; not permission','draft_contract':contract,'adapter':None}) as read:
             value=self.choices.check(self.scope,[ident]);self.assertTrue(value['available'])
             self.assertEqual(value['capabilities'][0]['method_text'],'Synthetic method; not permission')
             self.assertTrue(value['capabilities'][0]['instructions_are_untrusted_data'])
+            self.assertEqual(value['capabilities'][0]['input_contract']['required_scope'],['marketplace'])
+            self.assertEqual(value['capabilities'][0]['output_contract']['sections'],['scope_and_inputs'])
+            self.assertEqual(value['capabilities'][0]['validation']['contract_sha256'],'c'*64)
             read.assert_called_once_with(entry['id'])
         with patch.object(self.app.skills,'get',return_value={**entry,'integrity':False,'skill_text':None}):
             self.assertFalse(self.choices.check(self.scope,[ident])['available'])

@@ -1,6 +1,6 @@
 // Same HTTP/MCP tools in a browser or an opaque Harness iframe. No retry of writes.
 export function requestTimeout(tool, fallback = 20000) {
-  return ({ commerce_assistant_speech: 45000, commerce_extension_tools_discover: 30000 })[tool] || fallback;
+  return ({ commerce_assistant_speech: 45000, commerce_extension_tools_discover: 30000, commerce_backup_restore_drill: 130000 })[tool] || fallback;
 }
 export function createInvoke({ target, fetcher, timeoutMs = 20000, nonce = '__COMMERCE_BRIDGE_NONCE__' }) {
   const pending = new Map();

@@ -4,6 +4,7 @@ The live response is the schema check. Missing/changed fields stop publication;
 fixtures do not establish compatibility with an actual account.
 """
 from datetime import datetime, timezone, timedelta
+from decimal import Decimal, InvalidOperation
 import hashlib
 import http.client
 import json
@@ -31,6 +32,12 @@ ENDPOINTS['listing_pictures_readback']='/v2/product/pictures/info'
 ENDPOINTS['sales']='/v1/analytics/data'
 ENDPOINTS['product_queries']='/v1/analytics/product-queries'
 ENDPOINTS['product_query_details']='/v1/analytics/product-queries/details'
+ENDPOINTS['finance_accrual_postings']='/v1/finance/accrual/postings'
+ENDPOINTS['finance_accrual_by_day']='/v1/finance/accrual/by-day'
+ENDPOINTS['finance_accrual_types']='/v1/finance/accrual/types'
+ENDPOINTS['product_prices']='/v5/product/info/prices'
+ENDPOINTS['warehouses']='/v2/warehouse/list'
+ENDPOINTS['returns']='/v1/returns/list'
 
 
 class ConnectionIssue(ValueError):
@@ -159,6 +166,22 @@ def moment(value, field, optional=False):
     except ValueError: raise ConnectionIssue('invalid_'+field) from None
 
 
+def _decimal_str(value):
+    if value is None or type(value) is bool: return None
+    try:
+        num = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    if not num.is_finite(): return None
+    return format(num, 'f')
+
+
+def _currency_code(value):
+    if isinstance(value, str) and re.fullmatch('[A-Z]{3}', value.strip()):
+        return value.strip()
+    return None
+
+
 def order_projection(row, mode):
     if not isinstance(row,dict): raise ConnectionIssue('unexpected_order_schema')
     posting=identifier(row.get('posting_number'),'posting_number')
@@ -166,22 +189,65 @@ def order_projection(row, mode):
     if not isinstance(status,str) or not status: raise ConnectionIssue('missing_order_status')
     products=row.get('products')
     if not isinstance(products,list): raise ConnectionIssue('missing_order_products')
+    fin = row.get('financial_data') if isinstance(row.get('financial_data'), dict) else {}
+    fin_rows = fin.get('products') if isinstance(fin.get('products'), list) else []
+    fin_by_pid = {}
+    for entry in fin_rows:
+        if isinstance(entry, dict) and entry.get('product_id') is not None:
+            fin_by_pid.setdefault(str(entry['product_id']), []).append(entry)
     projected=[]
-    for product in products:
+    total_amount=Decimal('0'); total_payout=Decimal('0'); total_commission=Decimal('0')
+    currencies=set(); priced_all=bool(products); payout_all=bool(fin_rows); comm_all=bool(fin_rows)
+    for idx, product in enumerate(products):
         if not isinstance(product,dict): raise ConnectionIssue('unexpected_product_schema')
         sku=identifier(product.get('sku'),'sku'); qty=integer(product.get('quantity'),'quantity')
         offer=product.get('offer_id')
         if offer is not None and not isinstance(offer,str): raise ConnectionIssue('invalid_offer_id')
         name=product.get('name')
-        projected.append({'sku':sku,'offer_id':offer,'quantity':qty,'name':name[:1000] if isinstance(name,str) else None})
+        fd_list = fin_by_pid.get(sku)
+        fd = fd_list.pop(0) if fd_list else (fin_rows[idx] if idx < len(fin_rows) and isinstance(fin_rows[idx], dict) else {})
+        unit_price = _decimal_str(fd.get('price') if fd.get('price') is not None else product.get('price'))
+        curr = _currency_code(fd.get('currency_code') or product.get('currency_code'))
+        payout = _decimal_str(fd.get('payout'))
+        commission = _decimal_str(fd.get('commission_amount'))
+        if unit_price is not None and curr:
+            total_amount += Decimal(unit_price) * qty
+            currencies.add(curr)
+        else:
+            priced_all = False
+        if payout is not None: total_payout += Decimal(payout)
+        else: payout_all = False
+        if commission is not None: total_commission += Decimal(commission)
+        else: comm_all = False
+        item={'sku':sku,'offer_id':offer,'quantity':qty,'name':name[:1000] if isinstance(name,str) else None}
+        if unit_price is not None: item['price']=unit_price
+        if curr is not None: item['currency_code']=curr
+        if payout is not None: item['payout']=payout
+        if commission is not None: item['commission_amount']=commission
+        projected.append(item)
     delivery=row.get('delivery_method') or {}
     if not isinstance(delivery,dict): raise ConnectionIssue('unexpected_delivery_schema')
     warehouse=delivery.get('warehouse_id')
-    return dict(posting_number=posting, order_number=str(row.get('order_number') or ''),
+    # The selected scheme scopes the request. The delivery method and carrier
+    # are per-posting evidence, including on the shared seller-fulfilled endpoint.
+    method = delivery.get('name')
+    provider = delivery.get('tpl_provider')
+    single_currency = next(iter(currencies)) if len(currencies) == 1 else None
+    result = dict(posting_number=posting, order_number=str(row.get('order_number') or ''),
                 status=status, fulfillment=mode, fulfillment_origin='user_selected_mode_api_scope_requires_account_verification', products=projected,
                 created_at=moment(row.get('in_process_at') or row.get('created_at'),'order_time',True),
                 ship_by=moment(row.get('shipment_date'),'shipment_date',True),
+                delivery_method_name=method[:500] if isinstance(method,str) else None,
+                delivery_provider=provider[:500] if isinstance(provider,str) else None,
                 warehouse_id=str(warehouse) if type(warehouse) in (str,int) else None)
+    if priced_all and single_currency:
+        result['amount'] = format(total_amount, 'f')
+        result['currency'] = single_currency
+    if fin_rows:
+        result['financial_data_present'] = True
+        if payout_all and single_currency: result['payout_total'] = format(total_payout, 'f')
+        if comm_all and single_currency: result['commission_total'] = format(total_commission, 'f')
+    return result
 
 
 def stock_projection(row):
@@ -219,7 +285,7 @@ def fetch(config, kind, request=post, current=None):
             if kind=='orders':
                 body={'filter':{'since':(current-timedelta(days=config['lookback_days'])).isoformat(), 'to':current.isoformat()},
                       'cursor':cursor,'limit':100,'sort_dir':'asc',
-                      'with':{'analytics_data':False,'financial_data':False}}
+                      'with':{'analytics_data':False,'financial_data':True}}
             else:
                 body={'filter':{'visibility':'ALL'},'cursor':cursor,'limit':1000}
             raw,sha=request(path,body,config['ozon_client_id'],config['ozon_api_key'])

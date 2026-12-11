@@ -73,6 +73,8 @@ Ozon 俄罗斯的`commerce_listing_release_bind/refresh`接收用户另行提交
 
 `commerce_platform_catalog/list/status` 读取覆盖与接入状态；`sync` 明确提交店铺、资源、配置版本和幂等键；`job/cancel` 查询或停止作业；`snapshot/export` 读取或导出当前版本；`open_setup` 打开本机私有向导。配置保存仅提供同源、受鉴权的本机 HTTP 路由，不注册为 MCP 工具。
 
+选品到上架的只读编排（候选池、冲突与准入、双情景、分支损益、七态回执、成熟批次复盘）见[Ozon 选品到上架向导](../docs/OZON_SELECTION_WIZARD.md)；对应工具不改店铺、不重发未知请求。
+
 源码为 `platform_connections/`，界面规范源为 `web/platform-ui.js` / `.css`；私有向导使用 `web/platform-setup.js` 和同一 UI kit。浏览器与 Harness 仍使用原有三资源内联协议。各真实账号与区域仍须验收，合成结果不能替代授权回执。
 
 ## 官方协议依据

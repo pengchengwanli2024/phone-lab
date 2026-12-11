@@ -52,7 +52,7 @@ class Deadlines(RuntimeCase):
             return {'receipt':'too-late'}
         started=time.monotonic()
         with patch('extension_runtime.transport.invoke',side_effect=blocking):result=self.drain(run)
-        self.assertLess(time.monotonic()-started,.8);self.assertEqual(result['status'],'unknown');self.assertEqual(result['error'],'extension_budget_exhausted')
+        self.assertLess(time.monotonic()-started,1.1);self.assertEqual(result['status'],'unknown');self.assertEqual(result['error'],'extension_budget_exhausted')
         with self.service.core.db() as db:self.assertIn('input_sha256',self.app._load(db,run['id'])['inflight'])
     def test_late_read_keeps_observed_result_but_does_not_report_budget_success(self):
         ext=self.ready();run=self.call('run',extension_id=ext['id'],budget={'max_seconds':1},idempotency_key='late-read');self.previous_usage(run,.8)

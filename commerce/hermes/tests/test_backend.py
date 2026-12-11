@@ -62,8 +62,31 @@ class BackendTests(unittest.TestCase):
             response=TestClient(app).get("/workspace")
             self.assertEqual(response.status_code,200)
             self.assertIn("html",response.json())
-            self.assertEqual(call.call_args.args,("GET","/workspace"))
+            self.assertEqual(call.call_args.args,("GET","/workspace/embedded"))
             self.assertEqual(response.headers["cache-control"],"no-store")
+
+    def test_older_service_can_supply_an_inline_workspace_at_the_original_route(self):
+        from fastapi.testclient import TestClient
+        from fastapi import FastAPI
+        app=FastAPI(); app.include_router(self.backend.router)
+        html=b'<!doctype html><html><script id="commerce-embedded-legacy" type="application/octet-stream">YQ==</script></html>'
+        with patch.object(self.backend,"local_request",side_effect=[self.backend.LocalFailure(404,"not_found"),html]) as call:
+            response=TestClient(app).get("/workspace")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.json(),{"html":html.decode()})
+            self.assertEqual([item.args for item in call.call_args_list],
+                             [("GET","/workspace/embedded"),("GET","/workspace")])
+
+    def test_browser_placeholders_cannot_be_returned_to_an_opaque_host(self):
+        from fastapi.testclient import TestClient
+        from fastapi import FastAPI
+        app=FastAPI(); app.include_router(self.backend.router)
+        html=b'<!doctype html><html><script id="commerce-embedded-legacy" type="application/octet-stream" data-commerce-fetch="1"></script></html>'
+        for responses in ([html],[self.backend.LocalFailure(404,"not_found"),html]):
+            with self.subTest(route_count=len(responses)), patch.object(self.backend,"local_request",side_effect=responses):
+                response=TestClient(app).get("/workspace")
+                self.assertEqual(response.status_code,503)
+                self.assertEqual(response.json(),{"error":"workspace_inline_unavailable"})
 
     def test_invoke_forwarded_once(self):
         """写请求不重试，并固定调用端标签。"""

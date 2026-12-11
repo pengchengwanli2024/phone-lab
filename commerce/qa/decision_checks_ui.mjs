@@ -30,6 +30,7 @@ const manifest=()=>readFile(path.join(root,'commerce/web/workbench.sources.json'
 const result={scope:'Synthetic isolated Chromium; read-only page; no real model, store, payment or message',completed:false,errors:[],external:[],tools:[],checks:[],sourceSha256:await manifest()};
 const check=(name,detail)=>result.checks.push({name,passed:true,...(detail?{detail}:{})});
 const decisionTools=['commerce_selection_scorecard','commerce_demand_trend_assess','commerce_competitor_changes','commerce_shipment_reconcile','commerce_experiment_evaluate'];
+const readOnlyLedgerTools=['commerce_fulfillment_list','commerce_experiment_list','commerce_workspace_list'];
 let browser,page;
 try{
   let ready=false;
@@ -93,7 +94,7 @@ try{
   await page.keyboard.press('Enter');
   assert.equal(await root.getByRole('button',{name:'实验评估',exact:true}).getAttribute('aria-pressed'),'true');
   await root.getByLabel('预算上限（可留空）').fill('');
-  await root.getByLabel('主要指标').focus();await page.keyboard.press('Enter');
+  await root.getByRole('group',{name:'实验评估输入'}).getByLabel('主要指标').focus();await page.keyboard.press('Enter');
   await root.getByRole('region',{name:'检查结果'}).getByText('无法下结论').waitFor();
   check('keyboard_switch_and_submit');
   await page.screenshot({path:path.join(out,'decisions-1440-light.png'),fullPage:false});
@@ -105,8 +106,9 @@ try{
   await page.screenshot({path:path.join(out,'decisions-390-dark.png'),fullPage:false});
   check('viewport_390_dark_no_overflow',overflow);
   tracking=false;
-  const extra=[...new Set(result.tools)].filter(name=>!decisionTools.includes(name));
-  assert.deepEqual(extra,[],'page called non-decision tools: '+extra.join(','));
+  const allowedReadOnlyTools=[...decisionTools,...readOnlyLedgerTools];
+  const extra=[...new Set(result.tools)].filter(name=>!allowedReadOnlyTools.includes(name));
+  assert.deepEqual(extra,[],'page called unexpected tools: '+extra.join(','));
   assert.equal((await invoke('commerce_task_list')).tasks.length,tasksBefore,'no task created');
   check('only_decision_tools_and_no_writes',{tools:[...new Set(result.tools)]});
   assert.deepEqual(result.errors,[]);assert.deepEqual(result.external,[]);

@@ -247,15 +247,15 @@ body[data-react-host=true] :is(.creative-workspace,.skills-workspace,.catalog-br
 .team-directory-search{max-width:32rem;margin-bottom:16px}
 
 /* The embedded business document owns vertical scrolling while it is visible. */
-.r-main:has(>.r-legacy-container:not([hidden])){display:flex;flex-direction:column;overflow:hidden}
+.r-main:has(>.r-legacy-container:not([hidden])){scrollbar-gutter:auto;display:flex;flex-direction:column;overflow:hidden}
 .r-main:has(>.r-legacy-container:not([hidden]))>.r-section-tabs{flex:none}
 .r-main>.r-legacy-container:not([hidden]){height:auto;min-height:0;flex:1}
 .r-legacy-container>.r-legacy-shell{height:100%;min-height:0}
 
 /* Keep record actions in view while wider fields remain horizontally readable. */
 [data-ui-appearance] :is(.ui-table,.table-wrap,.r-table-wrap):not([data-ui-table-mode=compact]):has(>table>tbody>tr>td:last-child button)>table>tbody>tr>td:last-child,
-[data-ui-appearance] :is(.ui-table,.table-wrap,.r-table-wrap):not([data-ui-table-mode=compact]):has(>table>tbody>tr>td:last-child button)>table>thead>tr>th:last-child{position:sticky;right:0;background:var(--ui-color-surface);border-left:1px solid var(--ui-color-border);z-index:1}
-[data-ui-appearance] :is(.ui-table,.table-wrap,.r-table-wrap):not([data-ui-table-mode=compact]):has(>table>tbody>tr>td:last-child button)>table>thead>tr>th:last-child{z-index:2}
+[data-ui-appearance] :is(.ui-table,.table-wrap,.r-table-wrap):not([data-ui-table-mode=compact]):has(>table>tbody>tr>td:last-child button)>table>thead>tr>th:last-child{position:sticky;right:0;background:var(--ui-color-surface);border-left:1px solid color-mix(in srgb,var(--ui-color-border) 55%,transparent);z-index:1}
+[data-ui-appearance] :is(.ui-table,.table-wrap,.r-table-wrap):not([data-ui-table-mode=compact]):has(>table>tbody>tr>td:last-child button)>table>thead>tr>th:last-child{background:var(--ui-color-surface-alt);border-left-color:transparent;z-index:2}
 .r-execution-origin{min-width:156px}
 .r-execution-time{white-space:nowrap;overflow-wrap:normal}
 .r-notice-reference{display:block;color:var(--ui-color-muted);font-size:11px;margin-top:4px}
@@ -267,3 +267,245 @@ html:has(>body[data-react-host=true]),body[data-react-host=true]{height:100%;ove
 .inventory-comparison .table-wrap:not([data-ui-table-mode=compact]) :is(th,td):first-child{width:24%}
 .inventory-comparison .table-wrap:not([data-ui-table-mode=compact]) :is(th,td):nth-child(4){width:9%}
 .inventory-comparison .table-wrap:not([data-ui-table-mode=compact]) :is(th,td):last-child{width:112px}
+
+/* The product overview reads as one dossier, with business stages in the side rail. */
+.pw-main .pw-object-header {
+  background:linear-gradient(110deg,color-mix(in srgb,var(--ui-color-brand) 6%,var(--ui-color-surface)),var(--ui-color-surface) 64%);
+  padding:clamp(18px,2.5cqi,32px);
+  align-items:center;
+}
+.pw-main .pw-object-header h1 {font-size:clamp(23px,2.6cqi,34px);letter-spacing:-.035em;line-height:1.3}
+.pw-main .pw-object-symbol {background:var(--ui-color-brand-soft);border:1px solid color-mix(in srgb,var(--ui-color-brand) 18%,var(--ui-color-border))}
+.pw-object-evidence>.pw-goal-summary {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;
+  gap:4px 16px;align-items:center;
+  margin:0 0 var(--ui-space-4);padding:16px 24px;
+  background:var(--ui-color-surface);
+  border:1px solid var(--ui-color-border);border-radius:var(--ui-radius-card);
+}
+.pw-goal-summary>strong {font-size:var(--ui-font-size-meta);color:var(--ui-color-muted)}
+.pw-object-evidence>.pw-goal-summary>p {grid-column:1;font-size:var(--ui-font-size-section);font-weight:600;line-height:1.55}
+.pw-object-evidence>.pw-goal-summary>.ui-button {grid-column:2;grid-row:1/3}
+/* One document in decision order; each section owns its title and action. */
+.pw-object-evidence .pw-dossier {
+  background:var(--ui-color-surface);
+  border:1px solid var(--ui-color-border);
+  border-radius:var(--ui-radius-card);
+}
+.pw-object-evidence .pw-dossier>.pw-section {
+  margin:0;padding:20px 24px;border:0;border-radius:0;background:transparent;
+}
+.pw-dossier>.pw-section+.pw-section {border-top:1px solid var(--ui-color-border)}
+.pw-dossier .pw-section-header {margin:0 0 12px;padding:0;border:0}
+.pw-dossier .pw-section-header h2 {font-size:18px;letter-spacing:-.025em}
+.pw-dossier .pw-section>.ui-badge+.pw-muted {font-size:var(--ui-font-size-section);font-weight:600;color:var(--ui-color-text)}
+.pw-dossier .pw-empty {padding:4px 0}
+.pw-object-work .pw-progress-panel .pw-task-summary {background:var(--ui-color-surface);padding:20px}
+.pw-page-progress .pw-workflow li[aria-current=step] .pw-step-index {background:var(--ui-color-brand);border-color:var(--ui-color-brand);color:var(--ui-color-on-brand)}
+.pw-page-progress .pw-workflow li[aria-current=step] button {color:var(--ui-color-brand)}
+@container product (min-width:800px){
+  .pw-object-work {grid-template-columns:minmax(0,1fr) minmax(240px,28%);gap:var(--ui-space-4)}
+  .pw-object-evidence .pw-dossier>.pw-section {display:grid;grid-template-columns:clamp(135px,13cqi,190px) minmax(0,1fr);align-content:start;align-items:start;gap:0 var(--ui-space-4)}
+  .pw-dossier>.pw-section>:not(header) {grid-column:2;justify-self:start;max-width:100%;min-width:0}
+  .pw-dossier>.pw-section>:is(dl,details,.pw-table-wrap,.pw-form-actions) {width:100%}
+  .pw-dossier .pw-section-header {grid-column:1;grid-row:1 / span 8;align-items:flex-start;flex-direction:column;gap:6px;margin:0}
+  .pw-dossier .pw-section-header>.ui-button {max-width:100%;padding-inline:0}
+  .pw-dossier .pw-section-header h2 {align-items:flex-start}
+  .pw-dossier .pw-evidence-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pw-object-work .pw-progress-panel .pw-workflow {grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:799px){.pw-react-host.pw-embedded .pw-main {scrollbar-gutter:auto}}
+@container product (max-width:799px){
+  .pw-object-evidence>.pw-goal-summary,.pw-object-evidence .pw-dossier>.pw-section {padding:16px}
+}
+
+/* Unified visual harmony across React workbench, product workspace, and legacy business frames. */
+[data-ui-appearance=shopify] :is(.r-panel,body[data-react-host=true] .card,.pw-tabpanel .pw-section,.r-pipeline-toolbar,.r-listing-target-selector) {
+  border-radius:var(--ui-radius-card);
+  border-color:var(--ui-color-border);
+  background:var(--ui-color-surface);
+  box-shadow:0 1px 2px color-mix(in srgb,var(--ui-color-text) 4%,transparent);
+}
+:root[data-theme="dark"] [data-ui-appearance=shopify] :is(.r-panel,body[data-react-host=true] .card,.pw-tabpanel .pw-section,.r-pipeline-toolbar,.r-listing-target-selector) {
+  box-shadow:none;
+}
+[data-ui-appearance=shopify] :is(.r-page-heading h1,body[data-react-host=true] .top-line h1,body[data-react-host=true] .workspace-heading h1,.pw-catalog-heading h1) {
+  font-size:22px;
+  font-weight:650;
+  line-height:1.35;
+  letter-spacing:-.025em;
+  color:var(--ui-color-text);
+}
+[data-ui-appearance=shopify] body[data-react-host=true] .top-line {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  margin-bottom:20px;
+}
+[data-ui-appearance=shopify] body[data-react-host=true] .filters {
+  padding:14px 16px;
+  margin-bottom:16px;
+  background:var(--ui-color-surface);
+  border:1px solid var(--ui-color-border);
+  border-radius:var(--ui-radius-card);
+  box-shadow:0 1px 2px color-mix(in srgb,var(--ui-color-text) 4%,transparent);
+}
+[data-ui-appearance=shopify] body[data-react-host=true] .filters+.pills,
+[data-ui-appearance=shopify] body[data-react-host=true] .pills {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  margin-bottom:16px;
+}
+[data-ui-appearance=shopify] body[data-react-host=true] .pills .pill {
+  border-radius:var(--ui-radius-button);
+  border:1px solid transparent;
+  background:transparent;
+  color:var(--ui-color-muted);
+  font-size:13px;
+  font-weight:500;
+  padding:6px 12px;
+  min-height:34px;
+}
+[data-ui-appearance=shopify] body[data-react-host=true] .pills .pill:hover {
+  background:var(--ui-color-surface);
+  border-color:var(--ui-color-border);
+  color:var(--ui-color-text);
+}
+[data-ui-appearance=shopify] body[data-react-host=true] .pills .pill.active {
+  background:var(--ui-color-brand-soft);
+  color:var(--ui-color-brand);
+  border-color:color-mix(in srgb,var(--ui-color-brand) 25%,transparent);
+  font-weight:600;
+}
+[data-ui-appearance=shopify] body[data-react-host=true] .card>h2 {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:10px;
+  padding-bottom:12px;
+  margin:0 0 12px;
+  border-bottom:1px solid var(--ui-color-border);
+}
+[data-ui-appearance=shopify] body[data-react-host=true] .card>h2 .heading-actions,
+[data-ui-appearance=shopify] body[data-react-host=true] .card>h2>span:last-child {
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+  margin-left:auto;
+}
+[data-ui-appearance=shopify] .orders-table-wrap .table-wrap:not([data-ui-table-mode=compact])>table {
+  table-layout:fixed;
+  width:100%;
+  min-width:780px;
+}
+[data-ui-appearance=shopify] .orders-table-wrap .table-wrap:not([data-ui-table-mode=compact]) :is(th,td){min-width:0;white-space:normal;overflow-wrap:anywhere}
+[data-ui-appearance=shopify] .orders-table-wrap .table-wrap:not([data-ui-table-mode=compact]) :is(th,td):nth-child(1){width:18%}
+[data-ui-appearance=shopify] .orders-table-wrap .table-wrap:not([data-ui-table-mode=compact]) :is(th,td):nth-child(2){width:15%}
+[data-ui-appearance=shopify] .orders-table-wrap .table-wrap:not([data-ui-table-mode=compact]) :is(th,td):nth-child(3){width:31%}
+[data-ui-appearance=shopify] .orders-table-wrap .table-wrap:not([data-ui-table-mode=compact]) :is(th,td):nth-child(4){width:12%;white-space:nowrap}
+[data-ui-appearance=shopify] .orders-table-wrap .table-wrap:not([data-ui-table-mode=compact]) :is(th,td):nth-child(5){width:12%}
+[data-ui-appearance=shopify] .orders-table-wrap .table-wrap:not([data-ui-table-mode=compact]) :is(th,td):nth-child(6){width:12%;min-width:104px;white-space:nowrap}
+[data-ui-appearance=shopify] .order-product-title {
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  white-space:normal;
+  line-height:1.5;
+  overflow-wrap:anywhere;
+}
+[data-ui-appearance=shopify] .catalog-product-title.ui-button {
+  border:0;
+  background:transparent;
+  padding:0;
+  min-height:0;
+  box-shadow:none;
+  justify-content:flex-start;
+  text-align:left;
+  font-size:14px;
+  font-weight:600;
+  line-height:1.45;
+  color:var(--ui-color-text);
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  white-space:normal;
+}
+[data-ui-appearance=shopify] .catalog-product-title.ui-button:hover {
+  background:transparent;
+  border-color:transparent;
+  color:var(--ui-color-brand);
+}
+[data-ui-appearance=shopify] .r-cost-page .r-cost-fields {
+  gap:8px 14px;
+}
+[data-ui-appearance=shopify] .r-cost-page .ui-field {
+  gap:4px;
+}
+[data-ui-appearance=shopify] .r-cost-page .ui-field input {
+  min-height:34px;
+  padding:5px 10px;
+}
+[data-ui-appearance=shopify] .r-cost-page .r-form-actions {
+  margin-top:12px;
+}
+[data-ui-appearance=shopify] .r-app .r-list-filters {
+  padding:14px 16px;
+  background:var(--ui-color-surface);
+  border:1px solid var(--ui-color-border);
+  border-radius:var(--ui-radius-card);
+  box-shadow:0 1px 2px color-mix(in srgb,var(--ui-color-text) 4%,transparent);
+}
+[data-ui-appearance=shopify] .r-panel .r-list-filters {
+  padding:0;
+  background:transparent;
+  border:0;
+  box-shadow:none;
+}
+[data-ui-appearance=shopify] .r-app :is(.ui-button,.r-nav-link,.r-workspace-link) {
+  transition:background-color .14s ease,border-color .14s ease,color .14s ease,box-shadow .14s ease;
+}
+[data-ui-appearance=shopify] .ui-button[aria-pressed=true]:not(.primary) {
+  background:var(--ui-color-brand-soft);
+  border-color:color-mix(in srgb,var(--ui-color-brand) 36%,transparent);
+  color:var(--ui-color-brand);
+  font-weight:600;
+}
+[data-ui-appearance=shopify] .r-table-wrap {
+  border:1px solid var(--ui-color-border);
+  border-radius:var(--ui-radius-card);
+  background:var(--ui-color-surface);
+}
+[data-ui-appearance=shopify] .r-app .r-top-controls button.ui-button:not(.primary),
+[data-ui-appearance=shopify] .r-app .r-top-controls .r-theme-control select {
+  border-color:var(--ui-color-border);
+  background:var(--ui-color-surface);
+}
+[data-ui-appearance=shopify] .r-app .r-top-controls button.ui-button:not(.primary):hover,
+[data-ui-appearance=shopify] .r-app .r-top-controls .r-theme-control select:hover {
+  border-color:var(--ui-color-control-border);
+  background:var(--ui-color-surface-alt);
+}
+[data-ui-appearance=shopify] .r-app .r-sidebar .r-nav-link:hover:not(.selected) {
+  background:var(--ui-color-surface-alt)!important;
+}
+[data-ui-appearance=shopify] .r-app .r-sidebar .r-workspace-link:hover:not([aria-current=page]) {
+  background:var(--ui-color-surface-alt);
+}
+[data-ui-appearance=shopify] .r-app .r-sidebar .r-workspace-link[aria-current=page] {
+  background:var(--ui-color-brand-soft);
+  color:var(--ui-color-brand);
+  font-weight:600;
+}
+[data-ui-appearance=shopify] .r-app .r-sidebar .r-nav-link:focus-visible,
+[data-ui-appearance=shopify] .r-app .r-sidebar .r-workspace-link:focus-visible {
+  outline:2px solid var(--ui-color-focus);
+  outline-offset:-2px;
+}
+@media(prefers-reduced-motion:reduce) {
+  [data-ui-appearance=shopify] .r-app :is(.ui-button,.r-nav-link,.r-workspace-link) {transition:none}
+}

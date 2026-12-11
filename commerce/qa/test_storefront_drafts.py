@@ -13,7 +13,15 @@ class Drafts(unittest.TestCase):
  def prepare(self,p='woocommerce',permission=True):
   self.platform=p;self.sid=('a'if p=='shopify'else'b')*32
   self.app.platforms.configure({'store_id':self.sid,'platform':p,'label':'SYNTHETIC','market':'US','region':'global','enabled':True,'scope_reviewed':True,'draft_create_reviewed':permission,**({'shop_domain':'synthetic.myshopify.com','access_token':'synthetic-token'}if p=='shopify'else{'store_url':'https://synthetic.example.com','consumer_key':'synthetic-key','consumer_secret':'synthetic-secret'})})
-  target={'case_id':self.cid,'platform':p,'store_ref':self.sid,'market':'US'};v=self.app.listings.get(**target);payload=v['payload'];payload['fields']['currency']='USD'
+  target={'case_id':self.cid,'platform':p,'store_ref':self.sid,'market':'US'};v=self.app.listings.get(**target);payload=v['payload']
+  self.assertEqual(payload['fields']['sku'],'')
+  payload['fields'].update({
+      'sku':'SYN-STOREFRONT-SKU',
+      'title':'Synthetic Storefront Product',
+      'description':'Synthetic description for isolated storefront draft protocol test.',
+      'price':'29.90',
+      'currency':'USD',
+  })
   v=self.app.listings.save(**target,payload=payload,expected_revision=v['revision'],expected_source_sha256=v['source_sha256']);self.fields=v['payload']['fields']
   self.app.platforms.request=self.request
   return self.app.invoke('commerce_storefront_draft_prepare',{'target':target,'expected_preview_sha256':v['preview_sha256'],'idempotency_key':'p'+p})

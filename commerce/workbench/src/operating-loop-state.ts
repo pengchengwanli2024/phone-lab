@@ -1,10 +1,13 @@
 /** Pure projections for the operating-loop panel. Nothing here dispatches, approves or retries. */
 export interface LoopTarget {case_id:string;platform:string;store_ref:string;market:string}
 export interface LoopGrant {
-  id:string;target:LoopTarget;goal:string;stages:string[];level:'observe'|'prepare';max_runs_per_day:number;expires_at:number|null;
+  id:string;target:LoopTarget;goal:string;stages:string[];level:'observe'|'prepare';max_runs_per_day:number;max_parallel:number;expires_at:number|null;
   enabled:boolean;active:boolean;halted_reason:string|null;revision:number;case_label:string|null;case_available:boolean;synthetic:boolean;
+  next?:LoopNext|null;
 }
 export interface LoopProposal {id:string;operation:string;reason:string}
+export interface LoopNext {would:'none'|'ask_model'|'record_gap'|'calculate_locally';reason:string;stage_id:string|null;stage_name:string|null;owner:string|null;
+  next_check_at:number|null;runs_today:number;max_runs_per_day:number;active_count?:number;max_parallel?:number}
 export interface LoopWork {
   id:string;grant_id:string;target:LoopTarget;stage_id:string;stage_name:string;owner:string;status:string;missing:string[]|null;
   run_id:string|null;executor:string|null;created:number;updated:number;result_sha256:string|null;questions:string[]|null;
@@ -30,7 +33,7 @@ const reasons:Record<string,string>={
   no_new_evidence:'证据没有变化，没有新工单。补齐资料后会自动继续。',nothing_eligible:'所选阶段都已就绪，或仍被上游阶段挡住。',
   calculated_locally:'已按你保存的成本参数重新测算，未调用模型。',local_calculation_not_completed:'成本重算没有完成，请查看该工单的原因。',
   awaiting_your_decision:'这一阶段已有建议等你决定，决定之前不会再派发。',
-  work_in_flight:'已有一项在处理，等它结束再继续。',unknown_requires_check:'有一项结果未知，请先核对原请求并关闭，再继续派发。',
+  work_in_flight:'并行处理额度已满，等已有请求结束再继续。',unknown_requires_check:'有一项结果未知，请先核对原请求并关闭，再继续派发。',
   daily_limit:'今天的派发次数已到上限，明天继续。',grant_disabled:'该授权未启用。',grant_expired:'该授权已过期。',
   halted_consecutive_failures:'连续三次失败，已自动停用该授权。请核对原因后重新启用。',
 };
@@ -79,4 +82,14 @@ export function stageWarnings(catalog:LoopStage[],selected:string[]):string[] {
   const chosen=new Set(selected),names=new Map(catalog.map(stage=>[stage.id,stage.name]));
   return catalog.filter(stage=>chosen.has(stage.id)).flatMap(stage=>stage.depends_on.filter(id=>!chosen.has(id))
     .map(id=>'“'+stage.name+'”要等“'+(names.get(id)||id)+'”就绪；后者未选入，将不会被回路推进。'));
+}
+
+/** One plain sentence: what the loop will do next on its own, and under which condition. */
+export function nextStepText(next:LoopNext|null|undefined):string {
+  if(!next)return '下一步暂时无法判断：商品当前不可读取。';
+  const stage=next.stage_name?'“'+next.stage_name+'”':'';
+  if(next.would==='ask_model')return '下一次检查时将请'+ownerName(next.owner||'')+'对'+stage+'做一次只读分析（今天已用 '+next.runs_today+'/'+next.max_runs_per_day+' 次），结果交你决定。';
+  if(next.would==='record_gap')return '下一次检查时将记录'+stage+'的缺项与负责人，不调用模型。';
+  if(next.would==='calculate_locally')return '下一次检查时将按你已保存的成本参数重算'+stage+'，不调用模型。';
+  return '不会自动做任何事：'+outcomeText(next.reason);
 }

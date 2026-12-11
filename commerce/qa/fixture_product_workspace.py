@@ -11,7 +11,7 @@ from research import canonical, template
 from test_live_connections import batch, SECRET
 
 
-def seed(app):
+def seed(app, *, store_ref='synthetic-store'):
     app.live.configure({'ozon_client_id': '123456', 'ozon_api_key': SECRET, 'fulfillment_modes': ['OGL']})
     config = app.live.config()
     for kind in ('orders', 'stock'):
@@ -31,7 +31,7 @@ def seed(app):
     app.organization.record(cid, 'supply', {'currency': 'CNY', 'purchase_cost': 58, 'lead_time_days': 14, 'supplier': '合成供应方', 'source_ref': 'synthetic:quote'}, 'fixture-supply')
     now = datetime.now(timezone.utc)
     source = app.business.template('listing')['document']
-    source.update(scope={'platform': 'ozon', 'store_ref': 'synthetic-store', 'subject_ref': cid},
+    source.update(scope={'platform': 'ozon', 'store_ref': store_ref, 'subject_ref': cid},
                   label='商品事实 · 合成验收资料', observed_at=now.isoformat(), valid_until=(now+timedelta(days=1)).isoformat())
     values = {'sku': scope['sku'], 'title': '合成示例 · 便携式榨汁机', 'description': '仅用于本机界面与版本流程验证；不代表真实商品事实。', 'category_id': 'synthetic-category',
               'price': '239.00', 'currency': 'CNY', 'quantity': 1, 'image_refs': ['https://example.com/synthetic-product.png']}
@@ -70,6 +70,7 @@ if __name__ == '__main__':
     if os.environ.get('COMMERCE_QA_DELIVERY')=='1':
         # Explicit synthetic files and operator-reviewed fixture data, no network.
         import base64
+        import catalog_media
         app=server.Handler.service
         research=app.organization.artifact(cid,'research')['payload']
         research['record']['category_rules_checked']=True
@@ -78,6 +79,7 @@ if __name__ == '__main__':
         project=app.creative.create({'product':{'name':'Synthetic delivery fixture','verified_facts':[]}},'fixture-delivery-project')
         picture=server.STATE/'synthetic-delivery.png'
         picture.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz8AAAAASUVORK5CYII='))
+        catalog_media.fetch=lambda _url:picture.read_bytes()
         asset=app.creative.register(project['id'],'product_image',picture,{'source_ref':'synthetic:delivery-fixture','usage_scope':'synthetic_only'})
         app.organization.deliver(cid,project['id'],[asset['id']],'fixture-delivery-images')
     original_get = server.Handler.do_GET

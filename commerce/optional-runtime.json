@@ -1,0 +1,92 @@
+{
+  "schema": "commerce-optional-runtime-v1",
+  "reviewed": false,
+  "policy": "External and private runtimes are declared but never bundled unless explicitly listed as source assets.",
+  "components": [
+    {
+      "id": "node-build",
+      "label": "Node.js build tools",
+      "distribution": "external_required",
+      "commands": ["node", "npm"],
+      "required_for": ["workbench build", "map build", "verification"],
+      "private_references": []
+    },
+    {
+      "id": "browser-qa",
+      "label": "Playwright and Chromium",
+      "distribution": "external_optional",
+      "commands": ["npx"],
+      "required_for": ["browser verification"],
+      "private_references": []
+    },
+    {
+      "id": "media-tools",
+      "label": "Local media tools",
+      "distribution": "external_optional",
+      "commands": ["ffmpeg", "ffprobe", "rsvg-convert"],
+      "required_for": ["video storyboard", "media preview"],
+      "private_references": []
+    },
+    {
+      "id": "android-tools",
+      "label": "ADB and scrcpy preview",
+      "distribution": "private_not_distributed",
+      "commands": ["adb"],
+      "required_for": ["Android device control", "scrcpy preview"],
+      "private_references": [
+        ".local/scrcpy-spike/scrcpy-server-v5.0.1",
+        ".local/scrcpy/scrcpy-server",
+        ".local/scrcpy/scrcpy-server.jar"
+      ]
+    },
+    {
+      "id": "ios-tools",
+      "label": "Xcode, CoreDevice and WebDriverAgent",
+      "distribution": "private_not_distributed",
+      "commands": ["xcrun", "xcodebuild"],
+      "required_for": ["iPhone read-only capture", "WDA control"],
+      "private_references": [
+        "ios/.build"
+      ]
+    },
+    {
+      "id": "crawler-runtime",
+      "label": "Crawler Python and browser stack",
+      "distribution": "external_required",
+      "commands": ["python3"],
+      "required_for": ["public-source collection"],
+      "private_references": [
+        ".local/crawlers/venv"
+      ]
+    },
+    {
+      "id": "firecrawl-service",
+      "label": "Optional local Firecrawl service",
+      "distribution": "external_optional",
+      "commands": ["docker"],
+      "required_for": ["optional Firecrawl backend"],
+      "private_references": [
+        ".local"
+      ]
+    },
+    {
+      "id": "local-models",
+      "label": "Private local model services and weights",
+      "distribution": "private_not_distributed",
+      "commands": [],
+      "required_for": ["local model providers"],
+      "private_references": [
+        ".local/models",
+        ".commerce-state"
+      ]
+    },
+    {
+      "id": "host-clients",
+      "label": "Codex, Hermes and Harness host clients",
+      "distribution": "external_optional",
+      "commands": ["codex", "hermes"],
+      "required_for": ["AI host execution"],
+      "private_references": []
+    }
+  ]
+}

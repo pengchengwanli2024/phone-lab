@@ -3,8 +3,10 @@ import copy,base64,hashlib
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -20,7 +22,7 @@ PRODUCT={'items':[{'id':123,'offer_id':'SYN-SKU','name':'Synthetic observed titl
 
 class ListingReleaseTests(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.app=Commerce(self.tmp.name);self.cid=seed(self.app)
+        self.tmp=tempfile.TemporaryDirectory();self.app=Commerce(self.tmp.name);self.cid=seed(self.app,store_ref='ozon-live')
         self.assertTrue(hasattr(self.app,'listing_releases'),'Frozen release workflow must be wired')
         self.r=self.app.listing_releases;self.target=dict(case_id=self.cid,platform='ozon',store_ref='ozon-live',market='RU')
         self.save();self.calls=[]
@@ -122,6 +124,113 @@ class ListingReleaseTests(unittest.TestCase):
         self.r.reader=fail;v=self.refresh(rid,key='network-failure')
         self.assertEqual(v['request']['read']['status'],'failed');self.assertEqual(v['request']['observation'],old)
         self.assertEqual(v['request']['read']['error'],'listing_release_read_failed')
+
+    def test_original_readback_export_survives_failure_rebind_and_connection_change(self):
+        self.real_mode()
+        rid = self.create()['id']
+        self.bind(rid)
+        observed = self.refresh(rid)['request']
+        good = observed['history'][0]
+        args = dict(request_id=rid, expected_event_sha256=good['sha256'], receipt_event_id=good['id'])
+        original = self.r.export(**args)
+        package = json.loads(original['content'])
+        self.assertEqual(package['request_sha256'], observed['sha256'])
+        self.assertEqual(package['task_id'], '999')
+        self.assertEqual(package['observation'], observed['observation'])
+        self.assertEqual(package['sources'][1]['projection']['record'], observed['product_record'])
+        self.assertFalse(package['platform_submission_verified'])
+        self.assertFalse(package['external_execution_allowed'])
+
+        def fail_product(path, *_):
+            if path.endswith('/import/info'):
+                return copy.deepcopy(IMPORT), 'b' * 64
+            raise RuntimeError('synthetic product read failed')
+
+        self.r.reader = fail_product
+        failed = self.refresh(rid, key='failure')['request']['history'][0]
+        partial = json.loads(self.r.export(rid, failed['sha256'], receipt_event_id=failed['id'])['content'])
+        self.assertEqual(partial['error'], 'listing_release_read_failed')
+        self.assertIsNone(partial['observation'])
+        self.assertEqual(len(partial['sources']), 1)
+        self.bind(rid, task='1000', key='replace-reference')
+        self.assertEqual(self.view(rid)['request']['external']['task_id'], '1000')
+        self.assertIsNone(self.view(rid)['request']['observation'])
+        self.assertEqual(self.r.export(**args), original)
+
+        other = self.create(key='another-application')['id']
+        with self.assertRaisesRegex(ValueError, 'listing_release_event_not_found'):
+            self.r.export(other, good['sha256'], receipt_event_id=good['id'])
+        with self.assertRaisesRegex(ValueError, 'listing_release_event_not_found'):
+            self.r.get(**self.target, request_id=other, history_before_event_id=good['id'])
+        with self.assertRaisesRegex(ValueError, 'listing_release_conflict'):
+            self.r.export(rid, '0' * 64, receipt_event_id=good['id'])
+
+        self.app.live._save({**self.app.live.config(), 'ozon_api_key': 'synthetic-rotated'})
+        self.assertFalse(self.view(rid)['request']['connection_current'])
+        from listing_release import ListingReleases
+        reopened = ListingReleases(self.app)
+        try:
+            with patch.object(reopened, 'credentials', side_effect=AssertionError('archive used platform credentials')):
+                self.assertEqual(reopened.export(**args), original)
+        finally:
+            reopened.stop()
+        snapshot = package['sources'][0]['snapshot_id']
+        with self.app.core.db() as db:
+            db.execute('UPDATE live_snapshots SET observed=? WHERE id=?', ('1900-01-01T00:00:00+00:00', snapshot))
+        with self.assertRaisesRegex(ValueError, 'listing_release_integrity_failed'):
+            self.r.export(**args)
+
+    def test_rebinding_to_same_task_does_not_adopt_an_older_running_read(self):
+        self.real_mode()
+        rid = self.create()['id']
+        self.bind(rid)
+        started, finish = threading.Event(), threading.Event()
+
+        def delayed(path, *_):
+            if path.endswith('/import/info'):
+                started.set()
+                if not finish.wait(4):
+                    raise AssertionError('test did not release the read')
+                return copy.deepcopy(IMPORT), 'b' * 64
+            return copy.deepcopy(PRODUCT), 'c' * 64
+
+        self.r.reader = delayed
+        try:
+            self.r.refresh(rid, self.view(rid)['request']['event_sha256'], 'delayed')
+            self.assertTrue(started.wait(3))
+            self.bind(rid, task='1000', key='second-reference')
+            self.bind(rid, key='back-to-old-reference')
+        finally:
+            finish.set()
+            if self.r.thread:
+                self.r.thread.join(5)
+        view = self.view(rid)['request']
+        self.assertEqual(view['read']['status'], 'not_requested')
+        self.assertIsNone(view['observation'])
+        event = view['history'][0]
+        self.assertEqual(event['action'], 'read_superseded')
+        package = json.loads(self.r.export(rid, event['sha256'], receipt_event_id=event['id'])['content'])
+        self.assertFalse(package['adopted'])
+        self.assertIsNone(package['observation'])
+        self.assertEqual(package['sources'][1]['projection']['record']['entity_id'], '123')
+        with self.app.core.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM live_latest WHERE kind LIKE 'listing-release:%'").fetchone()[0], 0)
+
+    def test_history_cursor_reaches_receipt_after_recent_records_roll_off(self):
+        self.real_mode()
+        rid = self.create()['id']
+        self.bind(rid)
+        captured = self.refresh(rid)['request']['history'][0]
+        for index in range(21):
+            self.bind(rid, key=f'later-{index}')
+        latest = self.view(rid)['request']
+        self.assertEqual(len(latest['history']), 20)
+        self.assertNotIn(captured['id'], [event['id'] for event in latest['history']])
+        older = self.r.get(**self.target, request_id=rid,
+                           history_before_event_id=latest['history_next_before_event_id'])['request']
+        self.assertFalse({x['id'] for x in latest['history']} & {x['id'] for x in older['history']})
+        self.assertIn(captured['id'], [event['id'] for event in older['history']])
+        self.assertIsNone(older['history_next_before_event_id'])
 
     def test_demo_does_not_query_real_platform_and_import_endpoint_stays_rejected(self):
         rid=self.create()['id'];self.bind(rid);v=self.view(rid)
@@ -235,6 +344,264 @@ class ListingReleaseTests(unittest.TestCase):
         self.r.reader=rotate;v=self.refresh(rid)
         self.assertEqual(len(calls),1);self.assertEqual(v['request']['read']['status'],'failed')
         self.assertEqual(v['request']['read']['error'],'listing_release_connection_changed');self.assertFalse(v['request']['connection_current'])
+
+
+class ListingTrialHandoffTests(unittest.TestCase):
+    def setUp(self):
+        from test_product_evidence import ProductEvidenceTests
+        self.fixture = ProductEvidenceTests()
+        self.fixture.setUp()
+        self.app, self.cid = self.fixture.app, self.fixture.cid
+        self.target = dict(case_id=self.cid, platform='ozon', store_ref='ozon-live', market='RU')
+        self.release = self.app.listing_releases
+
+    def tearDown(self):
+        self.app.agent_runtime.stop()
+        self.fixture.tearDown()
+
+    def save_listing(self, **offer):
+        view = self.app.listings.get(**self.target)
+        fields = dict(view['payload']['fields'], sku=self.fixture.fixture.case['scope']['sku'],
+                      price='100.00', currency='CNY', quantity=10)
+        fields.update(offer)
+        return self.app.listings.save(**self.target, payload={**view['payload'], 'fields': fields},
+                                      expected_revision=view['revision'], expected_source_sha256=view['source_sha256'])
+
+    def create(self, handoff, key='request'):
+        view = self.app.listings.get(**self.target)
+        return self.release.create(**self.target, expected_preview_sha256=view['preview_sha256'],
+                                   note='合成本机申请', confirmed=True, idempotency_key=key,
+                                   expected_trial_handoff_sha256=handoff['sha256'])
+
+    def test_newer_hold_retires_the_attached_trial_and_preserves_its_exact_basis(self):
+        quote, checks = self.fixture.prepare_trial()
+        self.fixture.save_trial_cost_documents(quote['sha256'])
+        dossier = self.fixture.get()
+        decision = self.fixture.call('review_save', payload={'decision':'trial','reason':'合成本机试销','checks':checks},
+                                     expected_dossier_sha256=dossier['dossier_sha256'], idempotency_key='trial',
+                                     actor='合成评审')['review']
+        self.save_listing()
+        handoff = self.release.get(**self.target)['trial_handoff']
+        self.assertEqual(handoff['review']['id'], decision['id'])
+        self.assertEqual(handoff['quote']['sha256'], quote['sha256'])
+        self.assertEqual(handoff['issues'], [])
+        saved = self.create(handoff)
+        original = self.release.trial_decision(saved['id'], saved['sha256'])
+        original_sheet = json.loads(original['content'])
+        self.assertEqual(original['archive_status'], 'frozen')
+        self.assertEqual(original_sheet['selected_quote']['sha256'], quote['sha256'])
+        self.assertEqual(original['sha256'], hashlib.sha256(original['content'].encode()).hexdigest())
+        self.fixture.hold_review()
+        live = self.release.get(**self.target, request_id=saved['id'])
+        self.assertEqual(live['trial_handoff']['review']['decision'], 'hold')
+        self.assertEqual(live['request']['trial_handoff'], handoff)
+        self.assertFalse(live['request']['trial_handoff_current'])
+        self.assertFalse(live['request']['current'])
+        self.assertEqual(live['request']['trial_decision_archive_sha256'], original['sha256'])
+        self.assertNotIn('trial_decision_archive', live['request'])
+        with patch.object(self.app.product_evidence, 'decision_export', side_effect=AssertionError('historical rebuild')):
+            self.assertEqual(self.release.trial_decision(saved['id'], saved['sha256']), original)
+        with self.assertRaisesRegex(ValueError, 'listing_review_request_changed'):
+            self.release.trial_decision(saved['id'], '0' * 64)
+        retried = self.create(handoff)
+        self.assertEqual((retried['id'], retried['sha256']), (saved['id'], saved['sha256']))
+        with self.assertRaisesRegex(ValueError, 'listing_release_trial_handoff_changed'):
+            self.create(handoff, key='new-with-old-basis')
+        with self.assertRaisesRegex(ValueError, 'listing_release_trial_handoff_changed'):
+            self.release.review(saved['id'], '', 'acknowledged', '合成审阅', True, 'stale-ack')
+        exported = json.loads(self.release.export(saved['id'], '')['content'])
+        self.assertEqual(exported['request']['trial_handoff'], handoff)
+        self.assertEqual(exported['request']['trial_decision_archive_sha256'], original['sha256'])
+        self.assertFalse(exported['external_execution_allowed'])
+        workspace = self.app.product_workspace
+        replacement = workspace.supply.save(
+            self.cid, quote['quote_id'], {**quote['fields'], 'purchase_cost': 40, 'source_ref': 'synthetic:replacement'},
+            quote['revision'], workspace.get(self.cid)['source_sha256'], 'revised-listing-quote',
+        )
+        workspace.supply.select(self.cid, quote['quote_id'], replacement['sha256'],
+                                workspace.get(self.cid)['source_sha256'], 'reselect-listing-quote')
+        self.assertEqual(self.release.trial_decision(saved['id'], saved['sha256']), original)
+        with self.app.core.db() as db:
+            db.execute('UPDATE listing_trial_decision_files SET content=? WHERE request_id=?', ('{}', saved['id']))
+        with self.assertRaisesRegex(ValueError, 'listing_release_integrity_failed'):
+            self.release.trial_decision(saved['id'], saved['sha256'])
+
+    def test_older_attached_decision_can_be_reconstructed_by_its_exact_reference(self):
+        from research import canonical, digest
+        self.fixture.hold_review()
+        self.save_listing()
+        handoff = self.release.get(**self.target)['trial_handoff']
+        saved = self.create(handoff)
+        data = self.release.request(saved['id'])['data']
+        del data['trial_decision_archive']
+        body = canonical(data)
+        sha = digest(body)
+        with self.app.core.db() as db:
+            db.execute('UPDATE org_artifacts SET payload=?,sha=? WHERE id=?', (body, sha, saved['id']))
+            db.execute('DELETE FROM listing_trial_decision_files WHERE request_id=?', (saved['id'],))
+        self.fixture.save(key='source-after-attachment')
+        rebuilt = self.release.trial_decision(saved['id'], sha)
+        sheet = json.loads(rebuilt['content'])
+        self.assertEqual(rebuilt['archive_status'], 'historical_reconstruction')
+        self.assertEqual(sheet['review']['sha256'], handoff['review']['sha256'])
+        self.assertFalse(sheet['review_current'])
+        self.assertFalse(sheet['external_execution_allowed'])
+        self.assertNotIn('trial_decision_archive_sha256', self.release.get(**self.target, request_id=saved['id'])['request'])
+
+        plan = self.app.listings.get(**self.target)
+        unattached = self.release.create(**self.target, expected_preview_sha256=plan['preview_sha256'],
+                                         note='无决定单', confirmed=True, idempotency_key='without-decision')
+        with self.assertRaisesRegex(ValueError, 'listing_release_trial_decision_not_found'):
+            self.release.trial_decision(unattached['id'], unattached['sha256'])
+
+    def test_unattached_application_cannot_skip_an_applicable_trial_gate(self):
+        plan = self.save_listing()
+        old = self.release.create(**self.target, expected_preview_sha256=plan['preview_sha256'],
+                                  note='历史普通申请', confirmed=True, idempotency_key='before-trial')
+        self.fixture.hold_review()
+        view = self.release.get(**self.target, request_id=old['id'])
+        self.assertTrue(view['trial_handoff_required'])
+        self.assertIn('trial_handoff_attachment', view['request']['missing'])
+        release = self.release.request(old['id'])
+        self.release.review(old['id'], '', 'acknowledged', '合成已阅待核申请', True, 'read-hold')
+        with patch.object(self.release, 'credentials', return_value=self.app.live.config()):
+            with self.assertRaisesRegex(ValueError, 'listing_submission_trial_handoff_attachment_required'):
+                self.app.listing_submissions.context(release, ready=True)
+            # A broken optional projection must not make a review disappear as a prerequisite.
+            with patch.object(self.app.product_evidence, 'decision_export', side_effect=ValueError('damaged review')):
+                with self.assertRaisesRegex(ValueError, 'listing_submission_trial_handoff_review_required'):
+                    self.app.listing_submissions.context(release, ready=True)
+
+    def test_research_candidate_can_attach_its_review_to_an_explicit_new_offer(self):
+        from organization_candidates import save_research_candidate
+        with self.app.core.atomic():
+            candidate = save_research_candidate(self.app.core, task_id='synthetic-new-product', product={
+                'url':'https://example.com/new-research-candidate', 'title':'合成首次试销候选',
+            })
+        self.fixture.cid = candidate['id']
+        review = self.fixture.hold_review()['review']
+        self.target = {**self.target, 'case_id': candidate['id']}
+        self.assertTrue(self.release.get(**self.target)['trial_handoff_required'])
+        self.assertIsNone(self.release.get(**self.target)['trial_handoff'])
+        self.save_listing(sku='CANDIDATE:research-placeholder')
+        self.assertIsNone(self.release.get(**self.target)['trial_handoff'])
+        self.save_listing(sku='SYN-EXPLICIT-FIRST-OFFER')
+        handoff = self.release.get(**self.target)['trial_handoff']
+        self.assertEqual(handoff['review']['id'], review['id'])
+        self.assertEqual(handoff['target_sku'], 'SYN-EXPLICIT-FIRST-OFFER')
+        self.assertEqual(handoff['target_kind'], 'new_candidate')
+        self.assertIsNone(handoff['target_product_id'])
+        self.assertIn('decision_not_trial', handoff['issues'])
+        saved = self.create(handoff)
+        self.assertEqual(self.release.trial_decision(saved['id'], saved['sha256'])['archive_status'], 'frozen')
+        self.save_listing(sku='SYN-SECOND-PROPOSED-OFFER')
+        self.assertFalse(self.release.get(**self.target, request_id=saved['id'])['request']['trial_handoff_current'])
+        self.fixture.fixture.cid = candidate['id']
+        self.fixture.fixture.case = candidate
+        quote, checks = self.fixture.prepare_trial()
+        self.fixture.save_trial_cost_documents(quote['sha256'])
+        dossier = self.fixture.get()
+        trial = self.fixture.call('review_save', payload={'decision':'trial','reason':'合成候选首发试销','checks':checks},
+                                  expected_dossier_sha256=dossier['dossier_sha256'], idempotency_key='first-trial',
+                                  actor='合成评审')['review']
+        self.save_listing(sku='SYN-SECOND-PROPOSED-OFFER')
+        current_handoff = self.release.get(**self.target)['trial_handoff']
+        self.assertEqual(current_handoff['review']['id'], trial['id'])
+        self.assertEqual(current_handoff['issues'], [])
+        self.assertEqual(current_handoff['target_sku'], 'SYN-SECOND-PROPOSED-OFFER')
+        approved = self.create(current_handoff, key='first-offer-with-trial')
+        self.release.review(approved['id'], '', 'acknowledged', '合成已阅准确版本', True, 'approved-covered')
+        with self.assertRaisesRegex(ValueError, 'listing_submission_checks_incomplete'):
+            self.app.listing_submissions.context(self.release.request(approved['id']),ready=True)
+
+    def test_attachment_failure_rolls_back_its_application_and_can_be_retried(self):
+        self.fixture.hold_review()
+        self.save_listing()
+        handoff = self.release.get(**self.target)['trial_handoff']
+        with self.app.core.db() as db:
+            db.execute("CREATE TRIGGER fail_attachment BEFORE INSERT ON listing_trial_decision_files "
+                       "BEGIN SELECT RAISE(ABORT, 'synthetic archive failure'); END")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'synthetic archive failure'):
+            self.create(handoff)
+        self.assertIsNone(self.release.get(**self.target)['request'])
+        with self.app.core.db() as db:
+            db.execute('DROP TRIGGER fail_attachment')
+        saved = self.create(handoff)
+        self.assertEqual(self.release.trial_decision(saved['id'], saved['sha256'])['archive_status'], 'frozen')
+
+    def test_hold_can_be_attached_for_review_and_preserves_other_listing_gates(self):
+        self.fixture.hold_review()
+        self.save_listing()
+        held = self.release.get(**self.target)['trial_handoff']
+        self.assertIn('decision_not_trial', held['issues'])
+        self.assertIn('price_unchecked', held['issues'])
+        self.assertIn('quantity_unchecked', held['issues'])
+        local = self.create(held)
+        self.release.review(local['id'], '', 'acknowledged', '合成已阅', True, 'held-ack')
+        request = self.release.request(local['id'])
+        with patch.object(self.release, 'credentials', return_value=self.app.live.config()):
+            with self.assertRaisesRegex(ValueError, 'listing_submission_trial_handoff_review_required'):
+                self.app.listing_submissions.context(request, ready=True)
+        self.assertIn('trial_handoff_review', self.release.get(**self.target)['request']['missing'])
+        self.assertIsNone(self.release.get(**{**self.target, 'store_ref':'different-store'})['trial_handoff'])
+        self.save_listing(sku='OTHER-SKU')
+        self.assertIsNone(self.release.get(**self.target)['trial_handoff'])
+
+    def test_listing_price_currency_and_quantity_must_match_the_attached_trial(self):
+        quote, checks = self.fixture.prepare_trial()
+        self.fixture.save_trial_cost_documents(quote['sha256'])
+        dossier = self.fixture.get()
+        self.fixture.call('review_save', payload={'decision':'trial','reason':'合成本机试销','checks':checks},
+                          expected_dossier_sha256=dossier['dossier_sha256'], idempotency_key='trial',
+                          actor='合成评审')
+        self.save_listing(price='101', currency='RUB', quantity=11)
+        link = self.release.get(**self.target)['trial_handoff']
+        self.assertEqual(link['issues'], ['currency_mismatch', 'price_outside_review', 'quantity_outside_review'])
+        record = self.create(link)
+        self.assertIn('trial_handoff_review', self.release.get(**self.target, request_id=record['id'])['request']['missing'])
+
+    def test_active_mapping_carries_only_the_exact_candidate_review(self):
+        from organization_candidates import save_research_candidate
+        with self.app.core.atomic():
+            candidate = save_research_candidate(self.app.core, task_id='synthetic-study', product={
+                'url':'https://example.com/synthetic-candidate', 'title':'合成商品候选',
+            })
+        source, destination = candidate['id'], self.cid
+        self.fixture.cid = source
+        self.fixture.hold_review()
+        self.fixture.cid = destination
+        self.save_listing()
+        self.assertFalse(self.release.get(**self.target)['trial_handoff_required'])
+        self.assertIsNone(self.release.get(**self.target)['trial_handoff'])
+        mapping = self.app.product_identity.save(
+            source, destination, '合成规格', 'synthetic:identity', confirmed=True,
+            expected_revision=0, idempotency_key='candidate-mapping',
+        )
+        self.assertTrue(self.release.get(**self.target)['trial_handoff_required'])
+        self.assertIsNone(self.release.get(**self.target)['trial_handoff'])
+        self.fixture.cid = source
+        dossier = self.fixture.get()
+        checks = {key:{'status':'pending','note':'合成待补','evidence_refs':[]} for key in dossier['criteria']}
+        review = self.fixture.call('review_save', payload={'decision':'hold','reason':'合成已关联，待补证','checks':checks},
+                                   expected_dossier_sha256=dossier['dossier_sha256'], idempotency_key='mapped-review',
+                                   actor='合成评审')['review']
+        self.fixture.cid = destination
+        linked = self.release.get(**self.target)['trial_handoff']
+        self.assertEqual(linked['review']['case_id'], source)
+        self.assertEqual(linked['review']['id'], review['id'])
+        self.assertEqual(linked['mapping'], {'id':mapping['id'],'revision':mapping['revision']})
+        plan=self.app.listings.get(**self.target)
+        unattached=self.release.create(**self.target,expected_preview_sha256=plan['preview_sha256'],
+                                       note='合成未附评审',confirmed=True,idempotency_key='mapped-unattached')
+        saved = self.create(linked)
+        self.app.product_identity.withdraw(source, mapping['revision'], '合成证据失效', True, 'unlink')
+        view = self.release.get(**self.target, request_id=saved['id'])
+        self.assertIsNone(view['trial_handoff'])
+        self.assertEqual(view['request']['trial_handoff'], linked)
+        self.assertFalse(view['request']['trial_handoff_current'])
+        prior = self.release.get(**self.target, request_id=unattached['id'])['request']
+        self.assertTrue(prior['trial_handoff_required'])
+        self.assertIn('trial_handoff_review',prior['missing'])
 
 
 if __name__=='__main__':unittest.main()

@@ -245,5 +245,31 @@ class OzonSearchTermsTests(unittest.TestCase):
         self.assertNotIn('commerce_ozon_search_terms_refresh', CONTROL_READ_ONLY)
         self.assertIn('commerce_ozon_search_terms_refresh', SAFE_BUILTINS)
 
+    def test_over_100_skus_batches_in_100_sku_chunks(self):
+        self.live.data['records'] = [
+            {'product_id': str(i), 'offer_id': f'SYNTHETIC-{i}',
+             'stocks': [{'type': 'fbs', 'sku': str(1000 + i), 'present': 1, 'reserved': 0}]}
+            for i in range(1, 136)
+        ]
+        def batched_reader(path, body, client, key):
+            self.calls.append((path, copy.deepcopy(body)))
+            self.assertLessEqual(len(body['skus']), 100)
+            p = {k: body[k].replace('T', ' ').replace('Z', ' +0000 UTC') for k in ('date_from', 'date_to')}
+            if path.endswith('/details'):
+                rows = [{'sku': int(s), 'currency': 'RUB', 'gmv': 10, 'order_count': 1, 'position': 2, 'query': f'q-{s}',
+                         'view_conversion': 0.1, 'query_index': 1, 'unique_search_users': 5, 'unique_view_users': 2} for s in body['skus'][:2]]
+                value = {'analytics_period': p, 'total': len(rows), 'page_count': 1, 'queries': rows}
+            else:
+                rows = [{'sku': int(s), 'name': f'item-{s}', 'offer_id': f'SYNTHETIC-{s}', 'category': 'Cat',
+                         'unique_search_users': 5, 'position': 2, 'unique_view_users': 2, 'view_conversion': 0.1, 'gmv': 10, 'currency': 'RUB'} for s in body['skus'][:2]]
+                value = {'analytics_period': p, 'total': len(rows), 'page_count': 1, 'items': rows}
+            return value, digest(canonical(value))
+        self.app.reader = batched_reader
+        self.app.refresh()
+        self.assertEqual(self.settle()['status'], 'succeeded')
+        # 135 SKUs -> 2 batches x 2 endpoints = 4 API calls!
+        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(self.app.search('', 50)['total'], 4)
+
 
 if __name__ == '__main__':unittest.main()

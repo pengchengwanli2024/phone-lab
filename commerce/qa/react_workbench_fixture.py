@@ -48,9 +48,68 @@ if os.environ.get('COMMERCE_QA_OPERATING_CONTROL') == '1':
         return True
     webbrowser.open = capture_local_open
 original_invoke = app.invoke
+loop_fault = {'remaining': 0}
+loop_evidence = {'revision': 0}
+experiment_original_scope = None
+original_loop_create = app.agent_runtime.create
+original_pipeline_get = app.operating_pipeline.get
+
+
+def loop_create_with_explicit_fault(*args, **kwargs):
+    if loop_fault['remaining'] > 0:
+        loop_fault['remaining'] -= 1
+        raise ValueError('agent_case_unavailable')
+    return original_loop_create(*args, **kwargs)
+
+
+if os.environ.get('COMMERCE_QA_OPERATING_LOOP') == '1':
+    app.agent_runtime.create = loop_create_with_explicit_fault
+    def pipeline_get_with_explicit_evidence(*args, **kwargs):
+        value = original_pipeline_get(*args, **kwargs)
+        if loop_evidence['revision']:
+            for stage in value.get('stages', []):
+                if stage.get('id') == 'research':
+                    stage['missing'] = [*stage.get('missing', []), 'Synthetic evidence revision ' + str(loop_evidence['revision'])]
+        return value
+    app.operating_pipeline.get = pipeline_get_with_explicit_evidence
 
 
 def invoke_with_explicit_fault(tool, args=None, client='local'):
+    global experiment_original_scope
+    if tool == 'commerce_qa_experiment_subject' and client == 'test':
+        mode = (args or {}).get('mode')
+        with app.core.atomic() as db:
+            raw, = db.execute('SELECT scope FROM org_cases WHERE id=?', (case_id,)).fetchone()
+            scope = json.loads(raw)
+            if scope.get('synthetic') is not True or mode not in ('change', 'restore'):
+                raise ValueError('qa_synthetic_experiment_case_required')
+            if mode == 'change':
+                experiment_original_scope = raw
+                raw = json.dumps({**scope, 'sku': 'SYN-EXPERIMENT-CHANGED-SKU'})
+            elif experiment_original_scope is not None:
+                raw = experiment_original_scope
+            db.execute('UPDATE org_cases SET scope=? WHERE id=?', (raw, case_id))
+        return {'changed': mode == 'change'}
+    if os.environ.get('COMMERCE_QA_ACCEPTANCE_INDEX') == '1' and tool == 'commerce_qa_change_acceptance_stock':
+        from test_live_connections import batch
+        config = app.live.config()
+        drifted = batch('stock', value=21)
+        drifted['records'][0]['stocks'].append({'type': 'fbo', 'present': 5, 'reserved': 0, 'sku': '124'})
+        app.live._publish(config['connection_id'], 'stock', drifted, config, False)
+        return {'snapshot_changed': True}
+    if os.environ.get('COMMERCE_QA_OPERATING_LOOP') == '1' and tool == 'commerce_qa_loop_failure':
+        count = args.get('count', 1)
+        if type(count) is not int or not 0 <= count <= 3:
+            raise ValueError('invalid_qa_loop_failure')
+        loop_fault['remaining'] = count
+        return {'remaining': count}
+    if os.environ.get('COMMERCE_QA_OPERATING_LOOP') == '1' and tool == 'commerce_qa_loop_evidence_change':
+        currency = args.get('currency')
+        if currency not in ('CNY', 'RUB', 'USD'):
+            raise ValueError('invalid_qa_loop_currency')
+        app.organization.set_currency(args['case_id'], currency)
+        loop_evidence['revision'] += 1
+        return {'case_id': args['case_id'], 'currency': currency, 'evidence_revision': loop_evidence['revision']}
     result = original_invoke(tool, args or {}, client)
     # QA-only opt-in: commit the real synthetic action, then withhold its response
     # past the browser timeout. This checks unknown recovery without faking data.
@@ -67,10 +126,37 @@ if os.environ.get('COMMERCE_QA_LISTING_SCHEMA')=='1':
     seed_listing_schema(app)
 marker = server.STATE / 'fixture.json'
 case_id = json.loads(marker.read_text())['case_id'] if marker.exists() else seed(app)
+if os.environ.get('COMMERCE_QA_ACCEPTANCE_INDEX') == '1':
+    current = app.live.status()
+    app.live.configure({
+        'orders_scope_confirmed': True, 'stock_basis': 'present_minus_reserved',
+        'basis_confirmed': True, 'expected_orders_sha256': current['orders']['sha256'],
+        'expected_stock_sha256': current['stock']['sha256'],
+    })
+identity_case_id = None
+settlement_scope = None
+delivery_fixture = None
+decision_fixture = None
+if os.environ.get('COMMERCE_QA_PRODUCT_IDENTITY') == '1':
+    from fixture_product_identity import install as install_product_identity
+    identity_case_id, target_case_id = install_product_identity(app, case_id)
+if os.environ.get('COMMERCE_QA_SETTLEMENT') == '1':
+    from fixture_settlement import install as install_settlement
+    settlement_scope = install_settlement(app)
+if os.environ.get('COMMERCE_QA_MESSAGE_DELIVERY') == '1':
+    from fixture_message_delivery import install as install_message_delivery
+    delivery_fixture = install_message_delivery(app)
+if os.environ.get('COMMERCE_QA_PRODUCT_DECISION') == '1':
+    from fixture_product_decision import install as install_product_decision
+    decision_fixture = install_product_decision(app, case_id)
 if os.environ.get('COMMERCE_QA_LISTING_RELEASE')=='1':
     from fixture_listing_release import install as install_listing_release
-    install_listing_release(app)
-marker.write_text(json.dumps({'case_id': case_id}))
+    install_listing_release(app,case_id)
+marker.write_text(json.dumps({'case_id': case_id, 'target_case_id': case_id,
+                              **({'settlement_scope': settlement_scope} if settlement_scope else {}),
+                              **({'delivery_fixture': delivery_fixture} if delivery_fixture else {}),
+                              **({'decision_fixture': decision_fixture} if decision_fixture else {}),
+                              **({'candidate_id': identity_case_id} if identity_case_id else {})}))
 if os.environ.get('COMMERCE_QA_OPERATING_LOOP')=='1':
     from fixture_operating_loop import install as install_operating_loop
     install_operating_loop(app, case_id)
@@ -82,10 +168,13 @@ if os.environ.get('COMMERCE_QA_OWNER_REVIEW')=='1':
     install_owner_review(app)
 if os.environ.get('COMMERCE_QA_SUBMISSION')=='1':
     from fixture_listing_submission import install as install_submission
-    install_submission(app)
+    install_submission(app,first_trial=os.environ.get('COMMERCE_QA_FIRST_TRIAL_LAUNCH')=='1')
 if os.environ.get('COMMERCE_QA_LISTING_ACTIONS')=='1':
     from fixture_listing_actions import install as install_listing_actions
     install_listing_actions(app)
+if os.environ.get('COMMERCE_QA_MODEL_EVALUATIONS')=='1':
+    from fixture_model_evaluations import seed as seed_model_evaluations
+    seed_model_evaluations(app)
 if os.environ.get('COMMERCE_QA_INTEL') == '1':
     # This UI fixture uses persisted synthetic evidence. Automatic quote refresh
     # must not turn a browser regression into a real upstream network run.
@@ -133,6 +222,9 @@ def get(handler):
 
 server.Handler.do_GET = get
 app.agent_runtime.start()
+if os.environ.get('QA_SUBMISSION_ONLY') != '1':
+    qa_tick = os.environ.get('COMMERCE_QA_AUTONOMY_INTERVAL')
+    app.autonomy.start(tick_seconds=float(qa_tick)) if qa_tick else app.autonomy.start()
 (server.STATE / 'qa-server.pid').write_text(str(os.getpid()))
 print('Synthetic React acceptance server ready on loopback', flush=True)
 try:
@@ -141,4 +233,6 @@ finally:
     app.listing_submissions.stop()
     app.listing_releases.stop()
     app.listing_schema.stop()
+    if os.environ.get('QA_SUBMISSION_ONLY') != '1':
+        app.autonomy.stop()
     app.agent_runtime.stop()

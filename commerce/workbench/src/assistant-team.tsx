@@ -404,7 +404,7 @@ export function AssistantTeam({ onConversation, active = true, requestedDiscussi
         {!!profile.expertise?.length && <p className="team-muted">专长：{profile.expertise.join('、')}</p>}
         <ol className="team-model-order">{profile.model_ids.map((id, index) => <li key={id}>{index === 0 ? '首选' : '备用 ' + index}：{modelName(id)}</li>)}</ol>
         {!profile.model_ids.length && <p className="team-muted">尚未选择模型</p>}
-        <div className="r-actions"><Button disabled={!!busy} onClick={() => editProfile(profile)}>编辑成员</Button><Button primary disabled={!!busy || !profile.enabled || !profile.model_ids.length} onClick={() => openThread(profile.id)}>开始对话</Button></div>
+        <div className="r-actions"><Button disabled={!!busy} onClick={() => editProfile(profile)}>编辑成员</Button><Button disabled={!!busy || !profile.enabled || !profile.model_ids.length} onClick={() => openThread(profile.id)}>开始对话</Button></div>
       </article>)}</div> : <Empty>还没有成员。新建角色配置或导入团队后，为成员选择模型并启用。</Empty>}
     </Panel>}
     {catalog && tab === 'channels' && <Panel title={'工作频道 · ' + catalog.channels.length} action={<Button primary disabled={!!busy || catalog.channels.length >= (catalog.limits.channels || 20)} onClick={() => editChannel()}>新建频道</Button>}>

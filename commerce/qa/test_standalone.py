@@ -24,8 +24,8 @@ class Standalone(unittest.TestCase):
             env=dict(os.environ,COMMERCE_STATE=str(state),COMMERCE_PORT=str(port))
             base=f'http://127.0.0.1:{port}'
             processes=[]
-            def command(action):
-                done=subprocess.run([sys.executable,str(ROOT/'manage.py'),action],env=env,capture_output=True,text=True,timeout=20)
+            def command(action,*options):
+                done=subprocess.run([sys.executable,str(ROOT/'manage.py'),action,*options],env=env,capture_output=True,text=True,timeout=20)
                 self.assertEqual(done.returncode,0,done.stdout)
                 return json.loads(done.stdout)
             def call(tool,args=None):
@@ -63,6 +63,8 @@ class Standalone(unittest.TestCase):
                 call('commerce_task_retry',{'task_id':interrupted['id']})
                 wait_for(lambda:call('commerce_task_get',{'task_id':interrupted['id']})['status']=='completed')
                 copy=command('backup');self.assertEqual(copy['integrity'],'ok')
+                drill=command('restore-drill','--backup-file',copy['file'])
+                self.assertEqual((drill['status'],drill['backup']),('passed',copy['file']))
                 with closing(sqlite3.connect(state/'backups'/copy['file'])) as db:self.assertEqual(db.execute('SELECT count(*) FROM reports').fetchone()[0],2)
                 # Fresh stdio client, independent of browser and host process.
                 lines=[{'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-11-25'}}, {'jsonrpc':'2.0','id':2,'method':'tools/list'}, {'jsonrpc':'2.0','id':3,'method':'tools/call','params':{'name':'commerce_task_result','arguments':{'task_id':task['id']}}}]

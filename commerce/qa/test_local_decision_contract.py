@@ -42,6 +42,19 @@ class LocalDecisionContract(unittest.TestCase):
         good['decision']['calls'][0]['arguments']['input']={'price':999,'currency':'CNY'}
         with self.assertRaises(jsonschema.ValidationError):jsonschema.validate(good,spec)
 
+    def test_trial_question_reads_listing_with_exact_scope(self):
+        target=dict(case_id='test',platform='ozon',store_ref='shop',market='RU')
+        calls=[dict(tool='commerce_listing_get',arguments=target),dict(tool='commerce_workspace_get',arguments={'case_id':'test'})]
+        payload=dict(question='这款商品是否可以试销？',parameters={'context':{'entity':{'kind':'case','id':'test'}}},tools=calls)
+        spec,_=self.spec(payload)
+        def inspect(call):return {'decision':{'phase':'inspect','calls':[call]}}
+        jsonschema.validate(inspect(calls[0]),spec)
+        with self.assertRaises(jsonschema.ValidationError):jsonschema.validate(inspect(calls[1]),spec)
+        payload['tools']=calls[1:]
+        spec,_=self.spec(payload)
+        jsonschema.validate(inspect(calls[1]),spec)
+        with self.assertRaises(jsonschema.ValidationError):jsonschema.validate(inspect(calls[0]),spec)
+
     def test_readonly_workspace_does_not_offer_unrelated_report_or_handoff(self):
         spec,payload=self.spec({'question':'只读核对，不创建交接任务','evidence_required':True,'tools':[],
             'parameters':{'context':{'entity':{'kind':'case','id':'test'}}},

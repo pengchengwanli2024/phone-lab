@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 import math
 import re
+from autonomy import OPERATIONS
 
 
 def validate_plan(payload, task_ids):
@@ -12,8 +13,12 @@ def validate_plan(payload, task_ids):
         raise ValueError('workspace_invalid_plan')
     ids = []
     for step in payload['steps']:
-        if type(step) is not dict or set(step) - {'title', 'task_id', 'id'} or type(step.get('title')) is not str or not 1 <= len(step['title'].strip()) <= 160:
+        if type(step) is not dict or set(step) - {'title', 'task_id', 'id', 'success_criteria', 'local_operation'} or type(step.get('title')) is not str or not 1 <= len(step['title'].strip()) <= 160:
             raise ValueError('workspace_invalid_plan')
+        if 'success_criteria' in step and (type(step['success_criteria']) is not str or len(step['success_criteria']) > 500):
+            raise ValueError('workspace_invalid_plan')
+        if 'local_operation' in step and step['local_operation'] not in OPERATIONS:
+            raise ValueError('workspace_invalid_local_operation')
         if step.get('task_id') is not None and (type(step['task_id']) is not str or step['task_id'] not in task_ids):
             raise ValueError('workspace_task_outside_scope')
         if 'id' in step and (type(step['id']) is not str or not re.fullmatch('[a-zA-Z0-9_-]{1,80}', step['id']) or step['id'] in ('__proto__', 'constructor', 'prototype')):
@@ -77,6 +82,75 @@ def preserve_graph(payload, previous):
     return merged
 
 
+def plan_progress(payload, tasks):
+    """Read-only dependency/readiness projection; never starts or mutates a task."""
+    steps = payload.get('steps', [])
+    graph = payload.get('graph') or {'edges': []}
+    task_by_id = {task['id']: task for task in tasks}
+    by_id = {step['id']: step for step in steps}
+    parents = {step['id']: [] for step in steps}
+    children = {step['id']: [] for step in steps}
+    for edge in graph.get('edges', []):
+        if edge['from'] in by_id and edge['to'] in by_id:
+            parents[edge['to']].append(edge['from'])
+            children[edge['from']].append(edge['to'])
+    indegree = {ident: len(values) for ident, values in parents.items()}
+    queue = [step['id'] for step in steps if indegree[step['id']] == 0]
+    order = []
+    while queue:
+        ident = queue.pop(0)
+        order.append(ident)
+        for child in children[ident]:
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                queue.append(child)
+    if len(order) != len(steps):
+        raise ValueError('workflow_cycle')
+
+    attention = {'failed', 'cancelled', 'interrupted', 'unknown'}
+    running = {'running', 'waiting', 'blocked', 'awaiting_approval', 'awaiting_input'}
+    progress = {}
+    for ident in order:
+        step = by_id[ident]
+        task = task_by_id.get(step.get('task_id'))
+        task_status = task.get('status') if task else None
+        predecessor_states = [{'id': parent, 'title': by_id[parent]['title'], 'state': progress[parent]['state']} for parent in parents[ident]]
+        incomplete = [parent for parent in predecessor_states if parent['state'] != 'completed']
+        criteria = str(step.get('success_criteria') or '').strip()
+        warnings = []
+        if not criteria:
+            warnings.append('success_criteria_missing')
+        if incomplete:
+            state, reason = 'blocked', 'predecessors_incomplete'
+        elif task is None:
+            state, reason = 'needs_task', 'task_unlinked'
+        elif task_status == 'completed':
+            state, reason = 'completed', None
+        elif task_status in attention:
+            state, reason = 'needs_attention', 'task_' + str(task_status)
+        elif not criteria:
+            state, reason = 'needs_success_criteria', 'success_criteria_missing'
+        elif task_status in running:
+            state, reason = 'in_progress', 'task_' + str(task_status)
+        else:
+            state, reason = 'ready', 'task_status_' + str(task_status or 'unknown')
+        progress[ident] = {
+            'id': ident, 'title': step['title'], 'state': state, 'reason': reason,
+            'task_id': step.get('task_id'), 'task_status': task_status,
+            'success_criteria_present': bool(criteria), 'warnings': warnings,
+            'predecessors': predecessor_states,
+            'blocked_by': [parent['id'] for parent in incomplete],
+        }
+    rows = [progress[step['id']] for step in steps]
+    counts = {state: sum(row['state'] == state for row in rows) for state in ('completed', 'in_progress', 'ready', 'blocked', 'needs_task', 'needs_success_criteria', 'needs_attention')}
+    ready = [row['id'] for row in rows if row['state'] == 'ready']
+    return {
+        'steps': rows, 'counts': counts, 'next_ready_step_ids': ready,
+        'can_advance': bool(ready), 'execution_mode': 'existing_tasks_only',
+        'actions_enabled': False, 'external_execution_allowed': False,
+    }
+
+
 class WorkflowPlans:
     def __init__(self, service):self.service = service
 
@@ -89,9 +163,11 @@ class WorkflowPlans:
             for raw,sha,created in db.execute("SELECT payload,sha,created FROM org_artifacts WHERE case_id=?AND kind='workflow_plan_version'ORDER BY created DESC,id DESC LIMIT 20",(case_id,)):
                 if digest(raw)!=sha:raise ValueError('workspace_plan_version_integrity')
                 record=json.loads(raw);versions.append({**record,'sha256':sha,'created_at':created,'stale':record['source_sha256']!=workspace['source_sha256']})
+        payload = normalized(checkpoint['payload'])
         return {'case_id': case_id, 'name': workspace['name'], 'revision': checkpoint['revision'],
                 'source_sha256': workspace['source_sha256'], 'stale': checkpoint['stale'],
-                'payload': normalized(checkpoint['payload']), 'tasks': workspace['tasks'],'versions':versions,
+                'payload': payload, 'tasks': workspace['tasks'], 'versions':versions,
+                'progress': plan_progress(payload, workspace['tasks']),
                 'external_execution_allowed': False, 'execution_mode': 'existing_tasks_only'}
 
     def save(self, case_id, payload, expected_revision, expected_source_sha256):

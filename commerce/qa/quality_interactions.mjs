@@ -79,3 +79,4 @@ try{
  assert.deepEqual(errors,[]);const report={status:'passed',synthetic:true,external_operations:false,checks,errors};await writeFile(path.join(out,'interactions.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
 }catch(error){await writeFile(path.join(out,'interactions-failure-'+Date.now()+'.json'),JSON.stringify({status:'failed',synthetic:true,error:error.message,checks,errors},null,2));await page?.screenshot({path:path.join(out,'interaction-failure.png')}).catch(()=>{});throw error}
 finally{await browser?.close();server.kill('SIGTERM');await delay(300);await rm(temp,{recursive:true,force:true})}
+

@@ -27,7 +27,7 @@ try{
  assert.equal(await page.evaluate(()=>CommerceUI.status('failed').tone),'danger');
  const catalog=await context.request.post(origin+'/v1/invoke',{data:{tool:'commerce_platform_catalog',arguments:{},client:'test'}}),platformAvailable=catalog.ok();
  if(!platformAvailable){await goToModule(page,'platforms');await page.locator('[role=alert]').filter({hasText:'当前共享后台尚未启用该功能'}).waitFor()}
-
+ 
  await page.setViewportSize({width:390,height:1050});await page.selectOption('#ui-module','connections');await page.locator('.integration').first().waitFor();assert.equal(await page.locator('h1').textContent(),'连接与知识');
  await page.locator('#workspace-module-search').click();await page.locator('#module-query').fill('cost');await page.locator('#module-query').press('Enter');await page.locator('#analysis-form').waitFor();assert.equal(await page.evaluate(()=>document.activeElement.id),'workspace-title');
  assert.equal(await page.locator('.mobile-nav button').count(),5);await page.locator('#mobile-mine').click();await page.locator('#workspace-my-theme').waitFor();await page.keyboard.press('Escape');

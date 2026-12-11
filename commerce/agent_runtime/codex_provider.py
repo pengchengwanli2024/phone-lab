@@ -124,6 +124,22 @@ def check_events(output):
     if not completed:raise ValueError('agent_provider_outcome_unknown')
 
 
+def _extract_usage(events):
+    totals={}
+    for event in events:
+        if event.get('type')!='turn.completed':continue
+        raw=event.get('usage')
+        if not isinstance(raw,dict):continue
+        for key in ('input_tokens','cached_input_tokens','output_tokens','prompt_tokens','completion_tokens','total_tokens'):
+            val=raw.get(key)
+            if type(val) is int and 0<=val<=10**12:totals[key]=totals.get(key,0)+val
+    if 'prompt_tokens' not in totals and 'input_tokens' in totals:totals['prompt_tokens']=totals['input_tokens']
+    if 'completion_tokens' not in totals and 'output_tokens' in totals:totals['completion_tokens']=totals['output_tokens']
+    if 'total_tokens' not in totals and 'prompt_tokens' in totals and 'completion_tokens' in totals:
+        totals['total_tokens']=totals['prompt_tokens']+totals['completion_tokens']
+    return totals or None
+
+
 def native_receipt(output, model):
     """Bind a settled, tool-free native turn to the identity emitted by the CLI."""
     check_events(output)
@@ -131,8 +147,9 @@ def native_receipt(output, model):
     identities={event.get('thread_id') for event in events if event.get('type')=='thread.started'}
     if len(identities)!=1 or not all(isinstance(value,str) and 0<len(value)<=200 for value in identities):
         raise ValueError('agent_model_invalid_response')
+    usage=_extract_usage(events)
     return {'session_id':identities.pop(),'provider':'codex','model':model,
-            'finish_reason':'completed','tools_used':[]}
+            'finish_reason':'completed','tools_used':[],**({'usage':usage} if usage else {})}
 
 
 def stop(process):

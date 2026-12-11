@@ -66,6 +66,8 @@ class Attention(unittest.TestCase):
             self.app.invoke('commerce_attention_get', {'item_id': target['id']})
 
     def test_only_checked_outcomes_can_be_closed_never_questions_or_proposals(self):
+        from attention import research_kind
+        self.assertEqual(research_kind('partial'), 'partial')
         self.run_record(questions=['请补充目标市场']);self.run_record(proposals=[self.proposal()])
         for row in self.listing()['items']:
             with self.subTest(kind=row['kind']), self.assertRaisesRegex(ValueError, 'attention_not_closable'):
@@ -87,6 +89,25 @@ class Attention(unittest.TestCase):
         import mcp_server, service
         self.assertIn('commerce_attention_close', {n for n, _, _ in service.TOOLS})
         self.assertNotIn('commerce_attention_close', mcp_server.CONTROL_READ_ONLY)
+
+    def test_a_partially_complete_research_is_not_reported_as_failed(self):
+        from attention import KINDS, research_kind
+        self.assertEqual(research_kind('partial'), 'partial')
+        self.assertEqual(research_kind('failed'), 'failed')
+        self.assertEqual(research_kind('interrupted'), 'failed')
+        self.assertEqual(research_kind('unknown'), 'unknown')
+        self.assertEqual(research_kind('awaiting_input'), 'input')
+        self.assertIn('partial', KINDS)
+        self.assertLess(KINDS.index('failed'), KINDS.index('partial'), 'failures still sort before partial results')
+
+    def test_paging_accepts_a_cursor_for_every_kind(self):
+        from attention import KINDS
+        for rank in range(len(KINDS)):
+            cursor = str(rank) + ':attention_' + 'a' * 64
+            page = self.listing(cursor=cursor)
+            self.assertEqual(page['schema'], 'commerce-attention-v1')
+        with self.assertRaisesRegex(ValueError, 'invalid_attention_cursor'):
+            self.listing(cursor=str(len(KINDS)) + ':attention_' + 'a' * 64)
 
     def test_three_clients_share_unresolved_items_without_executing_or_creating_work(self):
         self.assertIn('commerce_attention_list', {name for name, _, _ in TOOLS})
@@ -260,6 +281,26 @@ class Attention(unittest.TestCase):
             db.execute('UPDATE agent_runs SET payload=? WHERE id=?', (json.dumps(payload), run['id']))
         self.assertEqual(self.listing()['items'], [])
         self.assertEqual([item['run_id'] for item in self.listing(demo=True)['items']], [run['id']])
+
+    def test_failed_or_unknown_extension_runs_surface_in_attention_and_can_be_closed(self):
+        task = self.app.core.invoke('commerce_task_create', {
+            'kind': 'analysis',
+            'input': {'title': '制作前资料检查', 'source': 'user_extension'},
+            'idempotency_key': 'ext-task-1',
+        })
+        doc = {'id': 'extrun_fail1', 'task_id': task['id'], 'extension_id': 'ext_1', 'version': 2,
+               'status': 'failed', 'test': False, 'scope': {}, 'error': 'extension_execution_failed', 'finished_at': 100.0}
+        with self.app.core.db() as db:
+            db.execute('INSERT INTO extension_runs VALUES (?,?,?,?,?,?)',
+                       ('extrun_fail1', 'idem-ext-1', 'ext_1', 'failed', json.dumps(doc), 100.0))
+        items = self.listing()['items']
+        self.assertEqual(len(items), 1)
+        self.assertEqual((items[0]['source'], items[0]['kind'], items[0]['task_id']), ('extension', 'failed', task['id']))
+        self.assertEqual(items[0]['action'], {'type': 'tasks', 'id': task['id']})
+        self.assertIn('extension_execution_failed', items[0]['detail'])
+        closed = self.close(items[0]['id'], '已核对旧连接定时任务失败')
+        self.assertEqual(closed['status'], 'closed')
+        self.assertEqual(self.listing()['items'], [])
 
 
 if __name__ == '__main__':

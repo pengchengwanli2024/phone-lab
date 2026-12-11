@@ -1,7 +1,7 @@
 export type AttentionTarget = { type: 'thread' | 'research' | 'agent' | 'followup'; id: string };
 export interface AttentionItem {
   id: string; source: 'agent' | 'research' | 'followup'; source_id: string;
-  kind: 'unknown' | 'failed' | 'review' | 'input'; title: string; detail: string;
+  kind: 'unknown' | 'failed' | 'partial' | 'review' | 'input'; title: string; detail: string;
   status: string; action: AttentionTarget; task_id?: string; run_id?: string; thread_id?: string;
 }
 export interface AttentionPage {

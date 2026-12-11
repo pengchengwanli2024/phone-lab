@@ -49,6 +49,29 @@ class OperatingPipelineTests(unittest.TestCase):
         return self.app.invoke('commerce_operating_pipeline_template', {**self.target,
             'expected_snapshot_sha256': value['snapshot_sha256']}, 'test')
 
+    def test_candidate_research_report_alone_cannot_authorize_trial(self):
+        self.fixture.prepare_research()
+        case = self.app.organization.case(self.fixture.cid)
+        with self.app.core.db() as db:
+            db.execute('UPDATE org_cases SET scope=? WHERE id=?',
+                       (canonical(dict(case['scope'], inventory_type='candidate')), self.fixture.cid))
+        before = self.task_count()
+        result = self.get()
+        stage = self.stage(result, 'research')
+        self.assertNotEqual(stage['acceptance_status'], 'prepared')
+        self.assertIsNone(stage['selection_review']['decision'])
+        from generative.reads import listing, revalidate
+        observation = listing(self.app, self.target)
+        self.assertEqual(observation['selection_review'], stage['selection_review'])
+        revalidate(self.app, {'tool': 'commerce_listing_get', 'data': observation})
+        observation['selection_review']['dossier_sha256'] = 'obsolete'
+        with self.assertRaisesRegex(ValueError, 'agent_workspace_evidence_changed'):
+            revalidate(self.app, {'tool': 'commerce_listing_get', 'data': observation})
+        self.assertFalse(stage['selection_review']['trial_prerequisites_met'])
+        self.assertEqual(stage['next_actions'][0]['tool'], 'commerce_product_evidence_get')
+        self.assertEqual(stage['next_actions'][0]['arguments'], {'case_id': self.fixture.cid})
+        self.assertEqual(self.task_count(), before)
+
     def test_full_lifecycle_gaps_are_explicit_without_creating_work(self):
         before = self.task_count();value = self.get()
         ids = {s['id'] for s in value['stages']}

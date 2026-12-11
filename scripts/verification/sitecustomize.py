@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import traceback
 
 _ports = os.environ.get('VERIFY_PORTS_FILE')
 _denials = os.environ.get('VERIFY_DENIALS_FILE')
@@ -27,7 +28,13 @@ def _record(path, value):
 
 
 def _deny():
-    _record(_denials, {'runtime': 'python', 'reason': 'unregistered fixture connection or external DNS'})
+    value = {'runtime': 'python', 'reason': 'unregistered fixture connection or external DNS'}
+    if os.environ.get('VERIFY_TRACE_DENIALS') == '1':
+        value['trace'] = [
+            {'file': os.path.basename(frame.filename), 'line': frame.lineno, 'function': frame.name}
+            for frame in traceback.extract_stack()[-10:]
+        ]
+    _record(_denials, value)
     raise PermissionError('verification_network_denied')
 
 

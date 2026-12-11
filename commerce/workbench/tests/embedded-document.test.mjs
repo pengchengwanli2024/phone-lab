@@ -44,3 +44,17 @@ test('a visible data element is not decoded until its streamed content is comple
   received=true;globalThis.document.readyState='interactive';parsed();assert.equal(await pending,'<p>完整文档</p>');
  }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original;}
 });
+test('only browser placeholders fetch, and an expired session can retry after login',async()=>{
+ const originalDocument=globalThis.document,originalFetch=globalThis.fetch;
+ let requests=0;
+ globalThis.fetch=async()=>++requests===1?new Response('',{status:401}):new Response(packDocument('<p>已恢复</p>'));
+ globalThis.document={readyState:'complete',getElementById:()=>null};
+ try{
+  await assert.rejects(embeddedDocument('inline:missing-offline'),/embedded_document_missing/);
+  assert.equal(requests,0);
+  globalThis.document.getElementById=()=>({getAttribute:()=> '1'});
+  await assert.rejects(embeddedDocument('inline:browser-retry'),/embedded_document_session_expired/);
+  assert.equal(await embeddedDocument('inline:browser-retry'),'<p>已恢复</p>');
+  assert.equal(requests,2);
+ }finally{globalThis.document=originalDocument;globalThis.fetch=originalFetch;}
+});

@@ -41,6 +41,21 @@ class Organization:
         for stage in self.contract['stages']:
             if stage['role']not in roles or not set(stage['depends_on'])<=seen:raise ValueError('organization_dependency_not_topological')
             seen.add(stage['id'])
+            outputs=stage.get('outputs')
+            if outputs is None:continue
+            # A declared artifact contract must be explicit and unambiguous: unique keys,
+            # labelled fields and a format sentence, otherwise the role cannot be asked
+            # for a complete artifact and PASS could not be verified.
+            if (type(outputs) is not list or not outputs or not isinstance(stage.get('format'),str)
+                    or not stage['format'].strip() or type(stage.get('contract_version')) is not int
+                    or stage['contract_version']<1):
+                raise ValueError('organization_contract_incomplete')
+            keys=[o.get('key')for o in outputs]
+            if any(type(o) is not dict or set(o)-{'key','label','type','required'} or not isinstance(o.get('key'),str)
+                   or not isinstance(o.get('label'),str) or not o['label'].strip() or type(o.get('required'))is not bool
+                   for o in outputs) or len(set(keys))!=len(keys):
+                raise ValueError('organization_contract_incomplete')
+        self.outputs={s['id']:s['outputs']for s in self.contract['stages']if s.get('outputs')}
         self.contract_sha=digest(canonical(self.contract))
         with self.core.db()as db:
             db.execute('CREATE TABLE IF NOT EXISTS org_cases(id TEXT PRIMARY KEY,connection TEXT,row_key TEXT,scope TEXT,currency TEXT,created TEXT,UNIQUE(connection,row_key))')
@@ -52,14 +67,22 @@ class Organization:
     def cases(self):
         connection=self.service.live.config().get('connection_id','')
         with self.core.db()as db:rows=db.execute("SELECT id,scope,currency,created,connection FROM org_cases WHERE connection=? OR connection='' ORDER BY created,id",(connection,)).fetchall()
-        return [dict(id=r[0],scope=json.loads(r[1]),currency=r[2],created_at=r[3])for r in rows
-                if r[4] == connection or (json.loads(r[1]).get('origin') == 'research_candidate_not_inventory'
-                                         and json.loads(r[1]).get('research_task_id'))]
+        out=[]
+        for ident,raw_scope,currency,created,conn in rows:
+            scope=json.loads(raw_scope)
+            if conn==connection or (scope.get('origin')=='research_candidate_not_inventory' and scope.get('research_task_id')):
+                out.append(dict(id=ident,scope=scope,currency=currency,created_at=created))
+        return out
 
     def case(self, case_id):
-        case=next((c for c in self.cases()if c['id']==case_id),None)
-        if not case:raise ValueError('organization_case_not_found')
-        return case
+        connection=self.service.live.config().get('connection_id','')
+        with self.core.db()as db:row=db.execute('SELECT id,scope,currency,created,connection FROM org_cases WHERE id=?',(case_id,)).fetchone()
+        if not row:raise ValueError('organization_case_not_found')
+        ident,raw_scope,currency,created,conn=row
+        scope=json.loads(raw_scope)
+        if conn!=connection and not (conn=='' and scope.get('origin')=='research_candidate_not_inventory' and scope.get('research_task_id')):
+            raise ValueError('organization_case_not_found')
+        return dict(id=ident,scope=scope,currency=currency,created_at=created)
 
     def import_inventory(self):
         config=self.service.live.config();connection=config.get('connection_id')
@@ -82,7 +105,9 @@ class Organization:
         if kind not in ('research','supply','economics'):raise ValueError('unsupported_organization_record_kind')
         if not isinstance(payload,dict)or not isinstance(idempotency_key,str)or not 1<=len(idempotency_key)<=160:raise ValueError('invalid_organization_record')
         if kind=='supply':
-            if set(payload)-{'currency','purchase_cost','lead_time_days','supplier','source_ref','quote_ref'}:raise ValueError('invalid_supply_fields')
+            allowed={o['key']for o in self.outputs.get('S3',[])}
+            if allowed and set(payload)-allowed:raise ValueError('invalid_supply_fields')
+            if not allowed and set(payload)-{'currency','purchase_cost','lead_time_days','supplier','source_ref','quote_ref'}:raise ValueError('invalid_supply_fields')
             if 'quote_ref' in payload:
                 ref=payload['quote_ref']
                 if type(ref) is not dict or set(ref)!={'quote_id','artifact_id','sha256'} or not all(type(v) is str for v in ref.values()) or not re.fullmatch('[A-Za-z0-9_-]{1,60}',ref['quote_id']) or not re.fullmatch('[a-f0-9]{32}',ref['artifact_id']) or not re.fullmatch('[a-f0-9]{64}',ref['sha256']):raise ValueError('invalid_supply_quote_ref')
@@ -90,7 +115,12 @@ class Organization:
                 if payload.get(k)is not None:number(payload[k],k,maximum=365 if k=='lead_time_days'else 10**12,integer=k=='lead_time_days')
             for k in ('currency','supplier','source_ref'):
                 if payload.get(k)is not None and (not isinstance(payload[k],str)or len(payload[k])>1000):raise ValueError('invalid_supply_text')
-        if kind=='economics':unit_economics(payload)
+        if kind=='economics':
+            allowed={o['key']for o in self.outputs.get('S2',[])}
+            if allowed and set(payload)-allowed:raise ValueError('invalid_economics_fields')
+            # An incomplete draft is still recordable so the operator can see what is
+            # missing; the S2 gate keeps it at HOLD and never reads a missing cost as zero.
+            unit_economics(payload)
         if kind=='research':
             if set(payload)-{'record','sku','row_key'}:raise ValueError('invalid_research_binding')
             research_check(payload.get('record'))
@@ -199,7 +229,7 @@ class Organization:
                     # A public-market candidate has a target marketplace, while its
                     # source is a generic research record rather than a listing.
                     public_research=(research.get('platform')=='research' and scope.get('origin')=='research_candidate_not_inventory'
-                                     and bool(scope.get('research_task_id')) and scope.get('inventory_type')=='candidate'
+                                     and scope.get('inventory_type')=='candidate'
                                      and scope.get('product_id') is None)
                     same=(research.get('platform')==scope.get('platform') or public_research) and research.get('market')==scope.get('market') and item['payload'].get('sku')==scope.get('sku') and item['payload'].get('row_key')==scope.get('row_key')
                     add('research','PASS'if not checked['issues']and same else'HOLD','原文/中文/来源完整性通过，尚非独立事实核实'if not checked['issues']and same else'采集缺项、译文待校对或平台市场不匹配','补齐采集模板、中文校对、来源并核对平台和市场',[dict(ref='artifact:'+item['id'],sha256=item['sha256'])])
@@ -207,9 +237,24 @@ class Organization:
             elif sid=='S3':
                 item=stored('supply')
                 if item:
-                    data=item['payload'];complete=all(data.get(k)is not None and data.get(k)!=''for k in ('purchase_cost','lead_time_days','supplier','source_ref','currency'))
+                    data=item['payload']
+                    declared=[o['key']for o in self.outputs.get('S3',[])if o['required']] or ['purchase_cost','lead_time_days','supplier','source_ref','currency']
+                    missing=[k for k in declared if data.get(k)is None or data.get(k)=='']
+                    complete=not missing
                     same=bool(case and case['currency']and data.get('currency')==case['currency'])
-                    add('supply','PASS'if complete and same else'HOLD','供应商成本交期资料完整（操作者提供，未独立核实）'if complete and same else'缺采购成本、交期、供应商、来源或明确币种','补齐含币种的供应链资料，并设置当前工作项币种',[dict(ref='artifact:'+item['id'],sha256=item['sha256'])])
+                    labels={'currency':'供应链报价币种','purchase_cost':'采购成本','lead_time_days':'交期天数','supplier':'供应商','source_ref':'报价来源与版本'}
+                    actions={'currency':'明确报价币种','purchase_cost':'补齐当前正式采购成本','lead_time_days':'向供应商取得书面交期','supplier':'核对供应商身份','source_ref':'固定报价来源与版本'}
+                    gaps=[labels.get(k,k)for k in missing]
+                    remedies=[actions.get(k,'补齐'+labels.get(k,k))for k in missing]
+                    if not same and not (case and case['currency']):
+                        gaps.append('工作项币种')
+                        remedies.append('确认当前工作项币种')
+                    elif not same:
+                        gaps.append('工作项与供应链币种一致性')
+                        remedies.append('核对两处币种，禁止自动换算')
+                    reason='缺'+'、'.join(gaps) if gaps else'供应商成本交期资料完整（操作者提供，未独立核实）'
+                    verify='；'.join(remedies) if remedies else'重新读取当前产物和来源哈希'
+                    add('supply','PASS'if complete and same else'HOLD',reason,verify,[dict(ref='artifact:'+item['id'],sha256=item['sha256'])])
                     if case and case['currency']and data.get('currency')and not same:add('currency','FAIL','供应链币种与工作项币种不同','核对原始金额币种，不按字段名猜测或自动换算')
                     from supply_quotes import selection_issues
                     for issue in selection_issues(self,case,item):add('quote','HOLD',issue,'读取当前报价版本、有效期、币种和履约范围，重新明确选择')
@@ -219,7 +264,22 @@ class Organization:
                     data=item['payload'];result=unit_economics(data);same=bool(case and case['currency']and data.get('currency')==case['currency'])
                     matched=bool(supply and supply['intact']and supply['payload'].get('currency')==data.get('currency')and supply['payload'].get('purchase_cost')==data.get('purchase_cost'))
                     state='HOLD'if result['status']!='CALCULATED'or not same or not matched else'FAIL'if result['contribution']<=0 else'PASS'
-                    add('contribution',state,'贡献不为正，需给出调整方案'if state=='FAIL'else'测算输入完整且与供应链成本币种一致'if state=='PASS'else'成本缺项、币种未确认或与供应链来源不匹配','使用同一 SKU、明确币种和供应链采购成本重新测算',[dict(ref='artifact:'+item['id'],sha256=item['sha256'])])
+                    labels={'currency':'测算币种','price':'售价','purchase_cost':'采购成本','domestic_shipping':'国内运费','packaging':'包装成本','fulfillment_cost':'履约与物流成本','electronic_fee':'其他固定费用','commission_rate':'平台佣金率','payment_rate':'支付费率','return_rate':'退货率','ad_rate':'广告费率'}
+                    missing=[labels.get(k,k)for k in result.get('missing',[])]
+                    reasons=[]
+                    remedies=[]
+                    if missing:
+                        reasons.append('缺'+'、'.join(missing))
+                        remedies.append('补齐'+'、'.join(missing))
+                    if not same:
+                        reasons.append('工作项与测算币种未确认或不一致')
+                        remedies.append('确认工作项币种，并使用相同币种重新测算')
+                    if not matched:
+                        reasons.append('测算采购成本或币种与当前供应链来源不一致')
+                        remedies.append('按当前供应链来源重新读取采购成本')
+                    reason='；'.join(reasons)if reasons else('贡献不为正，需给出调整方案'if state=='FAIL'else'测算输入完整且与供应链成本币种一致')
+                    verify='；'.join(remedies)if remedies else'使用同一 SKU、明确币种和供应链采购成本重新测算'
+                    add('contribution',state,reason,verify,[dict(ref='artifact:'+item['id'],sha256=item['sha256'])])
                     if case and case['currency']and data.get('currency')and not same:add('currency','FAIL','测算币种与工作项不同','核对来源币种，禁止默认换算')
             elif sid=='S4':
                 item=stored('images')
@@ -276,7 +336,10 @@ class Organization:
         board=self.board(case_id);stage=next((s for s in board['stages']if s['id']==stage_id),None)
         if not stage:raise ValueError('invalid_organization_stage')
         role=next(r for r in self.contract['roles']if r['id']==stage['role'])
-        return dict(case=board['case'],stage=stage,role=role,expected_artifact=stage['artifact_kind'],source_contract_sha256=self.contract_sha,execution='local_draft_only',authority='仅沿用已有授权；门禁或岗位均不授予外部执行权。')
+        return dict(case=board['case'],stage=stage,role=role,expected_artifact=stage['artifact_kind'],
+                    outputs=stage.get('outputs'),format=stage.get('format'),contract_version=stage.get('contract_version'),
+                    source_contract_sha256=self.contract_sha,execution='local_draft_only',
+                    authority='仅沿用已有授权；门禁或岗位均不授予外部执行权。')
 
     def handoff(self, case_id, stage_id):
         brief=self.brief(case_id,stage_id)

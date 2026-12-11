@@ -1,0 +1,25 @@
+{
+  "name": "Phone-Lab 移动控制",
+  "short_name": "Phone-Lab",
+  "description": "Phone-Lab 本机移动配对、精确授权任务摘要与运行聚合预览",
+  "start_url": "/mobile/",
+  "scope": "/mobile/",
+  "display": "standalone",
+  "background_color": "#f8faff",
+  "theme_color": "#0861f8",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/mobile/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/mobile/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

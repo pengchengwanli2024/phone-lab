@@ -2,7 +2,7 @@
 import base64, hashlib, json, math, os, re, threading, uuid
 from pathlib import Path
 from research import canonical, digest
-from product_evidence import text, url
+from product_evidence import SOURCE_FIELDS, SOURCE_OPTIONAL_FIELDS, text, url
 CHUNK=48*1024
 MAX_IMAGE=5*1024*1024
 _slots=threading.BoundedSemaphore(3)
@@ -115,11 +115,11 @@ class EvidenceMedia:
             import shutil
             shutil.copyfile(path,destination);destination.chmod(0o600)
             db.execute('INSERT INTO product_evidence_images VALUES(?,?,?,?)',(asset,case_id,spec['entry_id'],canonical(doc)))
-            payload={k:source[k]for k in __import__('product_evidence').SOURCE_FIELDS}
+            payload={key:source[key] for key in SOURCE_FIELDS | SOURCE_OPTIONAL_FIELDS if key in source}
             ref={'url':spec['source_url'],'media_id':asset,'label':spec['filename'],'role':spec['role']}
             if replacement is None:payload['images']=[*payload['images'],ref]
             else:payload['images'][replacement]=ref
-            self.dossier.validate_source(case_id,payload,spec['entry_id'])
+            payload=self.dossier.validate_source(case_id,payload,spec['entry_id'])
             current=self.dossier._projection(case_id)['dossier_sha256']
             self.dossier._write(case_id,spec['entry_id'],payload,source['revision'],current,'image:'+upload_id,spec['actor'],{'upload_id':upload_id,'sha256':spec['sha256']})
             result={'media_id':asset,'entry_id':spec['entry_id'],'entry_revision':source['revision']+1,'sha256':spec['sha256'],'mime':content_type,'role':spec['role'],'reused':False,'external_execution_allowed':False}

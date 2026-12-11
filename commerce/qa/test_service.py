@@ -13,10 +13,12 @@ import unittest
 import urllib.request
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from service import Commerce
+from ops_alerts import iso
 
 
 class Integration(unittest.TestCase):
@@ -89,6 +91,27 @@ class Integration(unittest.TestCase):
         for name,args in [('commerce_refund',{}),('commerce_dashboard',{'demo':'true'}),('commerce_status',{'unexpected':True})]:
             with self.assertRaises(urllib.error.HTTPError)as e:self.call(name,args)
             e.exception.close()
+
+    def test_alert_handling_http_contract_is_source_bound_and_local_only(self):
+        now = datetime.now(timezone.utc)
+        record = dict(event_id='synthetic-http-handling', platform='ozon', store_id='synthetic-http-store',
+                      market='RU', fulfillment='FBS', warehouse='synthetic-http-wh', observed_at=iso(now),
+                      source_ref='synthetic:http-alert-handling', kind='order',
+                      data=dict(order_id='synthetic-http-order', sku='synthetic-http-sku', quantity=1,
+                                status='awaiting_packaging', ship_by=iso(now + timedelta(hours=4))))
+        self.call('commerce_ops_record', {'demo': True, 'record': record})
+        alert = next(item for item in self.call('commerce_ops_list', {'demo': True})['alerts']
+                     if item['source_event_id'] == record['event_id'] and item['kind'] == 'prepare')
+        args = dict(alert_id=alert['id'], action='assign', demo=True, expected_revision=0,
+                    idempotency_key='synthetic-http-handling-assign', assignee='Synthetic HTTP owner',
+                    due_at=iso(now + timedelta(days=1)), source_event_id=alert['source_event_id'],
+                    source_sha256=alert['source_sha256'])
+        handled = self.call('commerce_ops_alert_handle', args)
+        self.assertEqual((handled['handling_status'], handled['delivery'], handled['shop_write']), ('assigned', 'local_handling_only', False))
+        replay = self.call('commerce_ops_alert_handle', args)
+        self.assertTrue(replay['idempotent'])
+        current = next(item for item in self.call('commerce_ops_list', {'demo': True})['alerts'] if item['id'] == alert['id'])
+        self.assertEqual((current['handling']['assignee'], current['handling']['revision']), ('Synthetic HTTP owner', 1))
 
     def rpc(self,p,message):
         p.stdin.write(json.dumps(message)+'\n');p.stdin.flush()

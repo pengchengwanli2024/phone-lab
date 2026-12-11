@@ -35,8 +35,8 @@ def paused(config):
                  'feishu_test_verified','feishu_received_confirmed'):
         value[flag]=False
     value['stock_basis']='unconfirmed'
-    for field in ('orders_scope_reviewed_at','orders_scope_review_snapshot',
-                  'basis_reviewed_at','basis_review_snapshot'):
+    for field in ('orders_scope_reviewed_at','orders_scope_review_snapshot','orders_scope_review_policy',
+                  'basis_reviewed_at','basis_review_snapshot','basis_review_policy'):
         value.pop(field,None)
     return value
 

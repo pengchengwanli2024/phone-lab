@@ -3,6 +3,38 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 
 const NATIVE_MAX_TOKENS=8192;
+const DSML='\uFF5C\uFF5CDSML\uFF5C\uFF5C';
+const DSML_CALLS=new RegExp('^<'+DSML+'\\s*calls>\\s*([\\s\\S]*?)\\s*</'+DSML+'\\s*calls>$');
+const DSML_INVOKE=new RegExp('<'+DSML+'\\s*invoke\\s+name="([A-Za-z0-9_.:-]{1,100})"\\s*>([\\s\\S]*?)</'+DSML+'\\s*invoke>','g');
+const DSML_PARAMETER=new RegExp('<'+DSML+'\\s*parameter\\s+name="([A-Za-z0-9_]{1,100})"(?:\\s+string="(?:true|false)")?\\s*>([\\s\\S]*?)</'+DSML+'\\s*parameter>','g');
+
+// Some providers expose native tool calls as text markup when no tool schema is
+// installed (deepseek emits <|DSML| calls>) even though this transport forbids
+// native tools. Translate only a reply that is exactly that envelope; never
+// extract a call from surrounding prose. The parent still validates the tool
+// name, arguments and read-only scope against the supplied menu.
+function parseNativeToolCall(text){
+  const value=text.trim();
+  if(!value.startsWith('<'+DSML)||!value.endsWith('</'+DSML+' calls>'))return null;
+  const envelope=value.match(DSML_CALLS);
+  if(!envelope)return null;
+  const calls=[];
+  for(const invoke of envelope[1].matchAll(DSML_INVOKE)){
+    const parameters={};
+    for(const parameter of invoke[2].matchAll(DSML_PARAMETER))parameters[parameter[1]]=parameter[2].trim();
+    if(parameters.tool&&parameters.tool!==invoke[1])return null;
+    const tool=invoke[1];
+    const encoded=parameters.arguments_json;
+    if(!encoded)return null;
+    try{JSON.parse(encoded)}catch{return null}
+    calls.push({tool,arguments_json:encoded});
+    if(calls.length>2)return null;
+  }
+  const leftover=envelope[1].replace(new RegExp(DSML_INVOKE.source,'g'),'').trim();
+  if(!calls.length||leftover)return null;
+  return {decision:{phase:'inspect',calls}};
+}
+
 async function writePrivateJSON(file,value){
   const temporary=file+'.'+randomUUID()+'.tmp';
   try{await writeFile(temporary,JSON.stringify(value),{mode:0o600,flag:'wx'});await rename(temporary,file);}
@@ -10,6 +42,8 @@ async function writePrivateJSON(file,value){
 }
 
 function parseDecision(text){
+  const native=parseNativeToolCall(text);
+  if(native)return native;
   // A completed model may wrap its sole JSON value in a Markdown code fence.
   // Normalize only that exact envelope; never extract JSON from surrounding prose.
   const fenced=text.trim().match(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i);
@@ -53,7 +87,7 @@ export function settledResult(value,route,sessionId,requestId){
 export function startHostWorker(ctx,{state,origin,onEvent=()=>{}}){
   const workerId='dsh-'+randomUUID();let stopped=false,timer,activeHandle,activeAbort;
   const versionReady=writePrivateJSON(path.join(state,'native-worker-version.json'),{
-    schema:'commerce-native-worker-v1',version:'json-envelope-3',worker_id:workerId,
+    schema:'commerce-native-worker-v1',version:'json-envelope-4',worker_id:workerId,
     output_tokens:NATIVE_MAX_TOKENS,started_at:Date.now()}).catch(()=>{});
   async function broker(operation,argumentsValue){
     const token=(await readFile(path.join(state,'auth.token'),'utf8')).trim();

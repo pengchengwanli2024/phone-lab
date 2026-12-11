@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -13,6 +14,24 @@ from commerce_core import Core
 from crawler_feed_bridge import atomic, persist_collection
 from collection_registry import REGISTRY,NATIVE_KEYS
 from native_feed_capture import persist as persist_native
+
+
+def source_outcome(ident, result):
+    status = str(result.get('status') or 'failed')[:40]
+    errors = []
+    for value in result.get('errors', []) if isinstance(result.get('errors'), list) else []:
+        if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_]{1,80}', value):
+            errors.append(value)
+    for attempt in result.get('attempts', []) if isinstance(result.get('attempts'), list) else []:
+        for value in attempt.get('errors', []) if isinstance(attempt, dict) and isinstance(attempt.get('errors'), list) else []:
+            if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_]{1,80}', value):
+                errors.append(value)
+    errors = sorted(set(errors))[:8]
+    outcome = {'source_id': ident, 'status': status, 'records': int(result.get('unique_records') or 0),
+               'agreeing_routes': list(result.get('agreeing_routes') or []), 'errors': errors}
+    if errors and status not in ('succeeded', 'verified', 'ok'):
+        outcome['error'] = errors[0]
+    return outcome
 
 
 def run(database, job, attempt, owner, output):
@@ -66,8 +85,7 @@ def run(database, job, attempt, owner, output):
             if ident in NATIVE_KEYS:
                 if good:persist_native(source,result)
             else:persist_collection(source,result)
-            entry={'source_id':ident,'status':result['status'],'records':result['unique_records'],
-                   'agreeing_routes':result['agreeing_routes']}
+            entry=source_outcome(ident,result)
             outcomes.append(entry)
             if good:completed.append(ident)
             value['sources']=outcomes

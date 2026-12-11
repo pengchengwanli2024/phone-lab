@@ -12,7 +12,7 @@ import { costComponentNames } from './cost-contract';
 import {ProductCostScenarios} from './product-cost-scenarios';
 const draftScope = { module: 'operations', form: 'cost', case_id: '' };
 type CostDraft = { revision: number; payload: { values?: Values; origin?: string } | null };
-type CostProduct=Product&{artifacts?:{economics?:{payload?:Input}|null};calculation:Calculation&{stale?:boolean}};
+type CostProduct=Product&{supply_decision?:{quantity:number;order_units:number;goods_subtotal:string;currency:string};artifacts?:{economics?:{payload?:Input}|null};calculation:Calculation&{stale?:boolean}};
 function errorText(failure:unknown){
   const code=failure instanceof Error?failure.message:'';
   if(code==='workspace_currency_required')return '请先确认当前成本币种，再保存并测算。';
@@ -203,6 +203,10 @@ export function CostPage({ caseId = '', requestedSurface = '', onReturn,onEditSt
   const savedValues = review ? fromInput(review.input) : workspaceReview?fromInput(workspaceReview.forms.cost.payload?.input||workspaceReview.artifacts?.economics?.payload||{}):standardReview?.payload?.values || {};
   return <div className="r-page r-cost-page" ref={page} data-ai-page="operations" data-ai-context={JSON.stringify({section:"cost",...(caseId?{entity:{kind:"case",id:caseId,name:product?.name}}:{}),input:Object.fromEntries(Object.entries(values).map(([k,v])=>[k,k.endsWith("_rate")&&v&&Number.isFinite(Number(v))?Number(v)/100:v])),source_refs:surface?.binding?.source_sha256||product?.source_sha256?{case:surface?.binding?.source_sha256||product?.source_sha256}:{},errors:[error,basisStale?'商品依据已变化，请核对后重新保存。':'',...Object.values(fieldErrors)].filter(Boolean).slice(0,3)})}>
     <div className="r-page-heading"><div><h1>{product?.name || (caseId ? '当前商品成本' : '成本测算')}</h1><p>{caseId ? '成本测算 · 当前商品' : '未关联商品 · 同币种通用测算'}</p></div><div className="r-actions">{caseId && <Button onClick={onReturn}>返回原商品</Button>}<Button onClick={() => void load(true)} disabled={busy||scenarioWriting}>读取当前保存版本</Button></div></div>
+    {product?.case.id===caseId && product?.supply_decision && <details className="r-panel">
+      <summary>选用时的报价依据 · 批次货款 {product.supply_decision.goods_subtotal} {product.supply_decision.currency}</summary>
+      <p>需求 {product.supply_decision.quantity} 件，按起订量与整包装需订 {product.supply_decision.order_units} 件。此金额只含当时的货款；下方成本按单件核算，运费、税费等需另外核对。</p>
+    </details>}
     <div className="r-scope-line"><Badge tone="blue">{product?.case.scope.synthetic === true ? '合成示例 · ' : ''}{basisStale ? '依据待核对' : product ? '当前商品 · 同币种' : '本次填写 · 同币种'}</Badge><details><summary>显示与版本</summary><p>{dynamic&&surface?'动态表单':'标准表单'}{surface?` · 修订 ${surface.revision}${surface.binding?` · 来源 ${surface.binding.source_sha256.slice(0,12)}`:' · 手动填写'}`:product?` · 成本修订 ${product.forms.cost.revision}`:` · 保存修订 ${draftRevision}`}</p>{surface&&<Button onClick={() => void enableDynamic()} disabled={busy||scenarioWriting || blocked || !!standardReview || !!workspaceReview}>{dynamic?'使用标准表单':'使用动态表单'}</Button>}</details></div>
     <ErrorNotice>{error || (basisStale ? '商品依据已变化，请核对后重新保存。' : '')}</ErrorNotice>
     {unknown && <p role="status">提交结果尚未确认。已暂停保存与测算，请先读取当前保存版本核对。</p>}

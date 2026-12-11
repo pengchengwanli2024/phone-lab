@@ -10,6 +10,7 @@ PROBE=threading.BoundedSemaphore(1)
 def definitions(schema,string):
     return [
         ('commerce_model_list','读取项目可选模型和接入状态，不返回密钥、不触发推理',schema()),
+        ('commerce_model_runtime_status','读取模型配置、探针、真实运行、取消与容量限制诊断；不触发模型或返回密钥',schema({'model_id':string})),
         ('commerce_model_open_setup','打开本机私有模型配置页，密钥不经过MCP或聊天',schema()),
     ]
 
@@ -65,6 +66,160 @@ class ModelRegistry:
                 'default_model_id':'project-auto' if automatic else 'project-default',
                 'selection_scope':'conversation','credentials_via_private_setup_only':True}
 
+    @staticmethod
+    def _run_summary(rows, current_revision=None):
+        summary = {
+            'total': 0,
+            'current_revision': 0,
+            'current_completed': 0,
+            'current_failed': 0,
+            'current_unknown': 0,
+            'current_cancelled': 0,
+            'current_active': 0,
+            'completed': 0,
+            'failed': 0,
+            'unknown': 0,
+            'cancelled': 0,
+            'active': 0,
+            'last_outcome': None,
+            'last_updated_at': None,
+            'last_completed_at': None,
+            'error_categories': [],
+        }
+        categories = set()
+        for status, updated, result, revision in rows:
+            summary['total'] += 1
+            current = current_revision is None or str(revision or '') == str(current_revision)
+            if current:
+                summary['current_revision'] += 1
+                if status in ('completed', 'failed', 'unknown', 'cancelled'):
+                    summary['current_' + status] += 1
+                if status in ('queued', 'running', 'cancel_requested'):
+                    summary['current_active'] += 1
+            if status in ('completed', 'failed', 'unknown', 'cancelled'):
+                key = 'cancelled' if status == 'cancelled' else status
+                summary[key] += 1
+            if status in ('queued', 'running', 'cancel_requested'):
+                summary['active'] += 1
+            if summary['last_updated_at'] is None or updated > summary['last_updated_at']:
+                summary['last_updated_at'] = updated
+                summary['last_outcome'] = status
+            if status == 'completed' and (
+                summary['last_completed_at'] is None or updated > summary['last_completed_at']
+            ):
+                summary['last_completed_at'] = updated
+            if result:
+                try:
+                    error = json.loads(result).get('error')
+                except (TypeError, ValueError):
+                    error = None
+                if isinstance(error, str):
+                    if error in ('agent_model_input_too_large', 'agent_model_response_too_large'):
+                        categories.add('context_or_output_limit')
+                    elif error == 'agent_provider_outcome_unknown':
+                        categories.add('provider_outcome_unknown')
+                    elif error in ('agent_invalid_response', 'agent_model_invalid_json', 'agent_model_invalid_response'):
+                        categories.add('invalid_model_output')
+                    elif error in ('agent_model_disabled', 'agent_evidence_reference_required'):
+                        categories.add('policy_or_scope_rejected')
+                    else:
+                        categories.add('other_run_failure')
+        summary['error_categories'] = sorted(categories)
+        return summary
+
+    def runtime_status(self, model_id=None):
+        if model_id is not None:
+            _label = model_id
+            if not isinstance(model_id, str) or not model_id:
+                raise ValueError('model_profile_not_found')
+        catalog = self.catalog()
+        catalog_models = {item['id']: item for item in catalog['models']}
+        with self.core.db() as db:
+            if model_id is not None and model_id in catalog_models and not re.fullmatch('model_[a-f0-9]{16}', model_id):
+                selected = catalog_models[model_id]
+                profile = {
+                    'id': model_id,
+                    'label': selected.get('label', model_id),
+                    'engine': selected.get('engine'),
+                    'model': selected.get('model'),
+                    'revision': str(selected.get('revision', '0')),
+                    'enabled': bool(selected.get('enabled')),
+                    'selectable': bool(selected.get('selectable')),
+                    'test_status': selected.get('test_status', 'not_applicable'),
+                    'tested_revision': None,
+                    'test_current': False,
+                    'credential_configured': bool(selected.get('key_configured')),
+                }
+                rows = db.execute(
+                    "SELECT status,updated,result,json_extract(payload,'$.model_route.profile_revision') "
+                    "FROM agent_runs WHERE json_extract(payload,'$.model_route.profile_id')=? ORDER BY updated DESC",
+                    (model_id,),
+                ).fetchall()
+                runs = self._run_summary(rows, profile['revision'])
+                return {
+                    'schema': 'commerce-model-runtime-status-v1',
+                    'profiles': [{**profile, 'runs': runs, 'readiness': 'route_configured' if profile['selectable'] else 'not_selectable'}],
+                    'system': {'worker': getattr(self.service.agent_runtime, 'thread', None) is not None,
+                               'credential_values_exposed': False,
+                               'actual_inference_requires_completed_run': True,
+                               'resource_evidence': 'local_worker_receipts_not_hardware_profiling'},
+                    'external_execution_allowed': False,
+                }
+            ids = [model_id] if model_id else [
+                row[0] for row in db.execute('SELECT id FROM model_profiles ORDER BY updated DESC')
+            ]
+            profiles = []
+            for ident in ids:
+                row = self._record(db, ident)
+                public = self._public(row)
+                rows = db.execute(
+                    "SELECT status,updated,result,json_extract(payload,'$.model_route.profile_revision') "
+                    "FROM agent_runs WHERE json_extract(payload,'$.model_route.profile_id')=? ORDER BY updated DESC",
+                    (ident,),
+                ).fetchall()
+                runs = self._run_summary(rows, row['revision'])
+                if not public['enabled']:
+                    readiness = 'disabled'
+                elif row['test_status'] == 'unknown':
+                    readiness = 'probe_unknown'
+                elif row['test_status'] == 'failed':
+                    readiness = 'probe_failed'
+                elif row['test_status'] != 'passed' or row['tested_revision'] != row['revision']:
+                    readiness = 'probe_stale' if row['tested_revision'] else 'probe_required'
+                elif not runs['current_revision']:
+                    readiness = 'probe_passed_not_inferenced'
+                elif runs['current_completed']:
+                    readiness = 'verified_for_current_profile_revision'
+                else:
+                    readiness = 'inference_attempted_without_completed_receipt'
+                profiles.append({
+                    'id': ident,
+                    'label': public['label'],
+                    'engine': public['engine'],
+                    'model': public['model'],
+                    'revision': row['revision'],
+                    'enabled': public['enabled'],
+                    'selectable': public['selectable'],
+                    'test_status': row['test_status'],
+                    'tested_revision': row['tested_revision'],
+                    'test_current': row['tested_revision'] == row['revision'],
+                    'credential_configured': public['key_configured'],
+                    'runs': runs,
+                    'readiness': readiness,
+                })
+        return {
+            'schema': 'commerce-model-runtime-status-v1',
+            'profiles': profiles,
+            'system': {
+                'worker': bool(getattr(self.service.agent_runtime, 'thread', None)),
+                'credential_values_exposed': False,
+                'actual_inference_requires_completed_run': True,
+                'resource_evidence': 'local_worker_receipts_not_hardware_profiling',
+                'active_limit': 8,
+            },
+            'external_execution_allowed': False,
+        }
+
     def _secret(self,reference):
         if not reference:return ''
         if not re.fullmatch('[a-f0-9]{32}',reference):raise ValueError('agent_model_credentials_unavailable')
@@ -96,7 +251,7 @@ class ModelRegistry:
                 with os.fdopen(fd,'w') as f:json.dump({'api_key':key.strip()},f)
             config={'label':data['label'].strip(),'engine':data['engine'],'base_url':base_url,'model':data['model'].strip(),'json_mode':data.get('json_mode',True),'credential_ref':reference}
             revision=int(old['revision'])+1 if old else 1
-            db.execute('INSERT INTO model_profiles VALUES(?,?,?,?,NULL,?,NULL,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,config=excluded.config,tested_revision=NULL,test_status=excluded.test_status,tested_at=NULL,updated=excluded.updated',(ident,revision,json.dumps(config,ensure_ascii=False),int(old['enabled']) if old else 0,'not_tested',time.time()))
+            db.execute('INSERT INTO model_profiles VALUES(?,?,?,?,NULL,?,NULL,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,config=excluded.config,test_status=excluded.test_status,tested_at=NULL,updated=excluded.updated',(ident,revision,json.dumps(config,ensure_ascii=False),int(old['enabled']) if old else 0,'not_tested',time.time()))
             return self._public(self._record(db,ident))
 
     def _snapshot(self,row):

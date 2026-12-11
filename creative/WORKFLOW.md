@@ -2,6 +2,46 @@
 
 方案记录：用户确认同时需要文案与分镜、商品图片重组、完整 UGC 视频及测试版本。现已接入首版本地项目、素材处理、AI文案和图文草稿制作；当前可用范围及未完成项见 [实现说明](README.md)。真实商品与参考视频的完整 UGC 验收仍未完成。
 
+## OpenMontage 源码研究与吸收（2026-11-16）
+
+研究固定在上游 [2e003e65](https://github.com/OpenMontageInc/OpenMontage/tree/2e003e65fa99a0f329478a2c1cdcf26bc481933a)。已对照架构、流水线、检查点、工具注册/选择、成本账本、素材缓存、来源检查、交付约束、构图检查和 Backlot 状态投影；这是源码研究，未运行上游全套系统或验证其付费提供方。上游 [LICENSE](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/LICENSE) 标注 AGPL-3.0。本轮未引入其应用代码、技能正文或运行依赖，以下能力依据本项目原有契约独立实现。
+
+### 架构判断与项目映射
+
+OpenMontage 的控制平面是宿主编码助手：助手读取 YAML 阶段定义和 Markdown 导演技能，调用 Python 工具，再写结构化检查点；不是一个自主常驻的 Python 调度器。其标准链路为研究 → 提案 → 脚本 → 分镜 → 素材 → 编辑 → 合成 → 交付。我们已有持续任务、权限、商品证据和外部提交账本，保留这些运行边界，吸收产物与检查方法。
+
+| 上游机制与源码 | 本项目已有对应 | 本轮处理 |
+| --- | --- | --- |
+| [阶段产物与前置审批](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/lib/checkpoint.py) | 项目 revision、制作 spec/hash、脚本与设计审阅、生成方案批准、真实 job/receipt | 沿用已有状态，补渲染前预检及交付技术检查；没有另建流水线账本 |
+| [工具契约与发现](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/tools/base_tool.py)、[注册](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/tools/tool_registry.py)与[任务适配评分](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/lib/scoring.py) | 媒体服务 catalog、账号版本、冻结参数、宿主插件执行 | 本机预检只报告实际固定工具是否可用；不把提供方名字当作已配置能力，不增加自动跨提供方重发 |
+| [预算估算→预留→结算](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/tools/cost_tracker.py) | 有限模型预算、外部生成精确批准、unknown 查询恢复 | 保留原账本。未把缺少报价写成零成本，也未迁入另一份 JSON 预算真相 |
+| [内容寻址素材缓存](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/lib/asset_cache.py) | 私有素材 SHA-256、幂等请求与不可变制作结果 | 新请求可复用同项目已校验的本机镜头；源文件、字幕面板、工具二进制或制作参数变化会失效，不复用或重放付费提供方请求 |
+| [来源素材检查](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/lib/source_media_review.py)与[合成预检](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/tools/analysis/composition_validator.py) | 已有导入格式/哈希、参考分析、剪辑版本 | 新增精确选择的时间线、真实媒体时长、字幕、循环、音轨与工具检查，提前拒绝无效裁剪 |
+| [交付约束](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/lib/delivery_promise.py)与[幻灯片风险](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/lib/slideshow_risk.py) | 图文草稿/生成镜头/完整视频分别记录 | 按分镜时长揭示图片占比、循环与重复素材；不沿用单靠扩展名/镜头个数推断真实动作的方式，也不把启发式分数写为质量认证 |
+| [Backlot 只读状态投影](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/backlot/state.py) | 共用任务阶段、原生/浏览器同产物、素材版本反馈 | 在原制作页呈现预检和交付检查，复用原任务及分镜；没有另开仪表台或后台服务 |
+
+### 已实现的预检与交付检查
+
+1. 在当前制作版本选好分镜素材与可选音轨，点击“检查本次制作”；MCP 对应 `commerce_media_request_preflight(request_id, expected_revision, asset_ids, audio_asset_id?)`。它只读取本项目文件，不建任务、不调用模型、不授权生成。素材或版本变化后旧界面报告撤下；真正执行时服务端再次检查。
+2. 检查已登记文件的有界哈希、实际视频/音频探测、连续时间线、字幕长度、裁剪入点、短片循环、素材重复和音轨覆盖。非法时间线、字幕或裁剪等确定错误阻止本机执行；静态图片、循环、复用、静音与音轨补齐/截断作为明确提示，允许继续制作已标明的草稿。
+3. 视频占比按其在时间线中占用的毫秒计算，字段为 `video_duration_ratio`。它只是视频容器素材占比：蓝色静帧 MP4 也属于视频容器，`semantic_motion_verified` 保持 `null`，不能据此宣布动作演示、产品一致性或真实 UGC 已通过。
+4. 成片必须实际通过 FFprobe 时长/画幅/音轨检查和 FFmpeg 完整解码，然后才登记为待人工审阅。交付 ZIP 增加 `quality-report.json`；原 `manifest.json` 追加同一报告，原视频/封面/字幕仍在。报告绑定视频 SHA-256、制作 spec 哈希、选用素材及其哈希；技术检查通过不自动批准内容、发布或投放。
+5. 旧制作请求与旧文件不回填、不覆盖；没有报告的历史成片不显示新检查通过。原外部生成与导入成品路径继续使用自身文件校验，不冒用本机剪辑检查。
+
+### 按价值继续吸收
+
+1. **成片画面与声音观测**：借鉴 [音频能量分析](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/tools/analysis/audio_energy.py) 的实际测量原则，独立通过 FFmpeg 检测黑场、冻结区间、静音及平均/峰值电平。报告记录阈值和时间区间，检测不可用时明确标记，仍执行完整解码；技术通过不等于动作、音质或内容审阅通过。
+2. **实帧审阅总览**：沿 [frame_sampler](https://github.com/OpenMontageInc/OpenMontage/blob/2e003e65fa99a0f329478a2c1cdcf26bc481933a/tools/analysis/frame_sampler.py) 的实帧取样思路，从本次成片提取8个画面。交付新增 `review-frames.png` 与 `review-frames.json`，后者绑定视频和总览 SHA-256，时间明确为近似位置；原制作页可以预览总览、下载位置索引，ZIP 包含同一份文件。
+3. **只重算变化的本机镜头**：私有缓存仅服务新的本机制作请求，键绑定项目、源字节、实际字幕面板、FFmpeg 二进制与全部镜头参数。读取时再校验缓存字节、时长、画幅和音轨；损坏或不匹配就正常制作该镜头，不改旧任务/成片、不自动恢复 UNKNOWN、不替代外部生成授权。使用复制而非硬链接，非阻塞文件锁和原子落盘；全局默认128MiB/最多256项，`COMMERCE_CREATIVE_SHOT_CACHE_MB=0` 可停用，上限512MiB。复用/新制作镜头索引与来源任务写入交付检查，不折算成未经核实的金额节省。
+
+本机视频现支持可选的样片审批与交付承诺：选好素材后调用 `commerce_media_delivery_prepare`，冻结时长、画幅、字幕、素材哈希、渲染工具与音轨/循环要求，建立关联的样片和完整制作版本。样片取时间线开头1–5秒；人工完整观看、勾选确认并按准确文件哈希审批后，才允许明确启动本次完整制作。修改素材或制作要求须从来源版本重新确认；样片审批不授权外部生成或发布，成片仍须独立审阅。音轨存在不等于可听，要求可听时检查真实峰值电平（高于−50 dBFS），检测不可用或静音不能通过。交付包清单记录同一承诺及对应样片审批回执。历史未绑定承诺的请求保持原流程。
+
+接下来仍有价值的候选是媒体费用估算/预留/实账核对、可检索且带使用权记录的素材库。这些尚未作为完整能力集成；报价、授权范围及真实样片验收要与具体提供方和制作任务对齐，不能通过另建自动发送器或把未知费用写成零来补齐。
+
+### 保留边界
+
+上游的导演技能、丰富提供方、检索式素材库、风格 playbook、Remotion/HyperFrames 与样片先行方法可供后续具体制作选用。本轮没有安装这些提供方、下载模型/公开素材、生成演员/配音、复制技能库、添加自动发布，也没有声称电影级质量。新渲染器或批量生产应在有真实制作需求时核对现有能力、费用和样片；素材授权、主张依据、连续动作与观看效果仍按实际商品单独验收。
+
 ## 最终使用方式
 
 在现有电商工作台增加“创意工作室”：导入参考视频和自己的商品资料，查看逐段拆解，修改文案与分镜，选择图片构图，审阅视频，记录版本表现。Codex、Hermes 和 Harness 使用同一份项目资料和任务状态。

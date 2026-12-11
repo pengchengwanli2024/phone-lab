@@ -55,6 +55,22 @@ class OperatingRetrospectTests(unittest.TestCase):
         self.assertEqual((wide[0]['error'], wide[0]['fix_first']), ('agent_tool_result_too_large', 'contract'))
         with self.assertRaisesRegex(ValueError, 'invalid_window_days'): self.get(window_days=365)
 
+    def test_research_failures_use_their_real_observation_window(self):
+        from datetime import datetime, timezone, timedelta
+        current = datetime.fromtimestamp(self.now, timezone(timedelta(hours=8)))
+        days = (1, 2, 10, 11, -1)
+        with self.app.core.db() as db:
+            for i, age in enumerate(days):
+                doc = {'status': 'partial', 'updated_at': (current - timedelta(days=age)).isoformat()}
+                db.execute('INSERT INTO market_research_jobs VALUES (?,?)', (str(i), json.dumps(doc)))
+        for window, count in ((7, 2), (30, 4)):
+            item, = self.get(window_days=window)['candidates']
+            self.assertEqual(item['count'], count)
+            self.assertAlmostEqual(item['last_at'], self.now - 86400, delta=1)
+        self.http('ozon_rate_limited', 2)
+        items = {r['domain']: r for r in self.get()['candidates']}
+        self.assertAlmostEqual(items['store_read']['last_at'], self.now - 3600, delta=1)
+
     def test_free_text_errors_are_counted_as_uncoded_and_never_echoed(self):
         secret = 'Bearer SYNTHETIC-CANARY at /Users/someone/private'
         for i in range(3): self.run_failed('t' + str(i), secret)

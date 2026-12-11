@@ -140,6 +140,10 @@ def projection(name,value):
                 'stages':workspace_stages(value['stages']),
                 'read_scope':'selected_case_only',
                 'facts_independently_verified':False,'external_execution_allowed':False}
+        if value.get('supply_decision'):
+            decision=value['supply_decision']
+            result['supply_decision']={key:decision[key] for key in
+                ('quote_id','quantity','order_units','goods_subtotal','currency','subtotal_basis','excluded_costs','comparison_sha256','fx_reference') if key in decision}
         if 'supply_quotes' in value:
             selected=(value['artifacts'].get('supply') or {}).get('payload',{}).get('quote_ref',{})
             rows=sorted(value['supply_quotes']['items'],key=lambda r:r['quote_id']!=selected.get('quote_id'))

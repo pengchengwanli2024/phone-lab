@@ -78,3 +78,4 @@ try{
  const result={status:'passed',synthetic:true,module_count:modules,checks,page_errors:errors,external_runtime_resources:false,external_business_operations:false};await writeFile(path.join(out,'interaction-result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
 }catch(error){await writeFile(path.join(out,'interaction-failure-'+Date.now()+'.json'),JSON.stringify({status:'failed',synthetic:true,error:error.message,checks,page_errors:errors},null,2));await page?.screenshot({path:path.join(out,'interaction-failure.png')}).catch(()=>{});throw error}
 finally{await browser?.close();server.kill('SIGTERM');await delay(300);await rm(temp,{recursive:true,force:true})}
+

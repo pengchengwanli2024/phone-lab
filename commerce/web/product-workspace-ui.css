@@ -240,6 +240,31 @@ body{font-family:var(--ui-font-family);font-size:var(--ui-font-size-compact);lin
 .pw-goal-summary{display:flex;align-items:center;gap:var(--ui-space-3);padding-block:var(--ui-space-3);margin-bottom:var(--ui-space-4);border-bottom:1px solid var(--ui-color-border);font-size:var(--ui-font-size-compact)}
 .pw-goal-summary>strong{flex:none}.pw-goal-summary>p{flex:1;min-width:0;margin:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.pw-goal-summary>.ui-button{flex:none}
 
+.pw-identity-card{border-color:color-mix(in srgb,var(--ui-color-brand) 24%,var(--ui-color-border))}
+.pw-identity-intro{margin:0;font-size:var(--ui-font-size-compact);line-height:1.7;color:var(--ui-color-muted)}
+.pw-identity-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.pw-identity-actions>.ui-button,.pw-identity-card [data-pw-action=identity-withdraw-open]{min-height:44px}
+.pw-identity-facts{margin-top:var(--ui-space-3)}
+.pw-identity-facts code,.pw-identity-target code{font-size:12px}
+.pw-identity-stale,.pw-identity-notice{margin:12px 0 0;padding:10px 12px;border-radius:var(--ui-radius-control);font-size:var(--ui-font-size-meta);line-height:1.65}
+.pw-identity-stale{color:var(--ui-color-warning);background:var(--ui-color-warning-soft)}
+.pw-identity-notice{color:var(--ui-color-success);background:var(--ui-color-success-soft)}
+.pw-identity-target{margin:12px 0 16px;padding:12px;border:1px solid var(--ui-color-border);border-radius:var(--ui-radius-control);background:var(--ui-color-surface-alt)}
+.pw-identity-warning{margin:12px 0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--ui-color-warning) 32%,var(--ui-color-border));border-radius:var(--ui-radius-control);color:var(--ui-color-warning);background:var(--ui-color-warning-soft);font-size:var(--ui-font-size-meta);line-height:1.65}
+.pw-confirm-check{display:flex;align-items:flex-start;gap:10px;min-height:44px;margin:var(--ui-space-4) 0 0;padding:10px 12px;border:1px solid var(--ui-color-border);border-radius:var(--ui-radius-control);cursor:pointer;font-size:var(--ui-font-size-compact);line-height:1.55}
+.pw-confirm-check>input{width:20px;height:20px;flex:none;margin:2px 0 0;accent-color:var(--ui-color-brand)}
+#modal-root .pw-identity-dialog{width:min(760px,100%);max-width:min(760px,calc(100vw - 32px));max-height:calc(100dvh - 32px);display:flex;flex-direction:column;overflow:hidden}
+#modal-root .pw-identity-dialog>.dialog-head,#modal-root .pw-identity-dialog>.dialog-actions{flex:none}
+#modal-root .pw-identity-dialog>form{min-height:0;overflow:auto;overscroll-behavior:contain;padding-right:4px}
+#modal-root .pw-identity-dialog :is(input,select,textarea):not([type=checkbox]){min-height:44px;font-size:16px}
+#modal-root .pw-identity-dialog .ui-button{min-height:44px}
+@media(max-width:767px){
+  .pw-identity-actions{width:100%;justify-content:flex-start}
+  .pw-identity-actions>.ui-button{flex:1 1 180px}
+  #modal-root .pw-identity-dialog{max-height:calc(100dvh - 16px);padding:16px}
+  #modal-root .pw-identity-dialog .pw-input-grid{grid-template-columns:minmax(0,1fr)}
+}
+
 /* Keep the object's evidence and its next steps together, independent of chat. */
 .pw-object-header{padding:18px 22px 14px;min-height:88px}
 .pw-object-header h1{font-size:22px;line-height:30px}

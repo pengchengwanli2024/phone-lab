@@ -80,15 +80,19 @@ class OrderSupport:
         return current
 
     @staticmethod
-    def _eligible(source, context):
-        doc = source.get('document', source)
+    def _source_scope(context):
         scope, order = context['scope'], context['order']
-        return doc['kind'] in ('conversation', 'facts') and doc['synthetic'] == scope['demo'] and doc['scope'] == {
-            'platform': scope['platform'], 'store_ref': scope['store_id'], 'subject_ref': order['order_id']}
+        return {'platform': scope['platform'], 'store_ref': scope['store_id'], 'subject_ref': order['order_id']}
+
+    def _eligible(self, source, context):
+        doc = source.get('document', source)
+        return (doc['kind'] in ('conversation', 'facts') and doc['synthetic'] == context['scope']['demo']
+                and doc['scope'] == self._source_scope(context))
 
     def prepare(self, demo, platform, store_id, market, order_id, expected_source_sha256=None, import_batch_id=None):
         context = self._current(demo, platform, store_id, market, order_id, import_batch_id, expected_source_sha256)
-        candidates = [s for s in self.business.listing(demo)['sources'] if self._eligible(s, context)]
+        candidates = self.business.source_summaries(
+            demo, scope=self._source_scope(context), kinds=('conversation', 'facts'))
         return {'context': context, 'sources': candidates, 'external_execution_allowed': False,
                 'notice': '仅接续本机草稿。请选择已导入的同订单会话与事实；事实须明确包含 order_ref 和 market。'}
 

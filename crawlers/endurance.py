@@ -12,7 +12,7 @@ from crawler_feed_bridge import atomic
 
 FILES=['commerce/collection_jobs.py','commerce/collection_registry.py','commerce/feed_planner.py',
        'commerce/native_feed_capture.py','commerce/intelligence.py','commerce/intel_store.py','commerce/autonomy.py',
-       'commerce/evidence_capacity.py','commerce/article_review.py','commerce/intel_articles.py','commerce/research.py',
+       'commerce/evidence_capacity.py','commerce/evidence_packs.py','commerce/article_review.py','commerce/intel_articles.py','commerce/research.py',
        'crawlers/job_worker.py','crawlers/worker.py','crawlers/collect.py','crawlers/rate_limit.py',
        'crawlers/resource_limits.py','crawlers/route_worker.py','crawlers/endurance.py']
 

@@ -1,8 +1,10 @@
 """QA-only synthetic transport with production persistence and projections."""
 import copy,base64
+import catalog_media
 from listing_release import ListingReleases
 from test_listing_release import IMPORT,PRODUCT
 
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz8AAAAASUVORK5CYII=')
 
 class SyntheticReleaseReads(ListingReleases):
     def credentials(self,r):
@@ -17,12 +19,21 @@ class SyntheticReleaseReads(ListingReleases):
         assert r['data']['synthetic']is True
         _,_,path=descriptor(self,r,index);path.parent.mkdir(exist_ok=True,mode=0o700)
         if not path.exists():
-            path.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz8AAAAASUVORK5CYII='));path.chmod(0o600)
+            path.write_bytes(PNG);path.chmod(0o600)
         return super().image(request_id,expected_request_sha256,index)
 
 
-def install(app):
+def install(app,case_id):
+    dossier=app.product_evidence.get(case_id)
+    checks={key:{'status':'pending','note':'合成资料待核','evidence_refs':[]}for key in dossier['criteria']}
+    app.product_evidence.review_save(case_id,{'decision':'hold','reason':'合成暂缓试销','checks':checks},
+                                    dossier['dossier_sha256'],'fixture-application-trial-hold','合成评审')
     tracker=SyntheticReleaseReads(app);tracker.synthetic_pending=True
+    def catalog_image(url):
+        if url != 'https://example.com/synthetic-product.png':
+            raise ValueError('catalog_image_unavailable')
+        return PNG
+    catalog_media.fetch=catalog_image
     def reader(path,body,*args):
         assert args[0]=='123456'
         if path.endswith('/import/info'):

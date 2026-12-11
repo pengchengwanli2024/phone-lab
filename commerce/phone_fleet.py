@@ -128,6 +128,7 @@ class PhoneFleet:
         self._primary = _primary_serial()
         self._wda = WdaManager()
         self._ios_controls = {}
+        self._ios_errors = {}
         self._stop_event = threading.Event()
         threading.Thread(target=self._watch_ios, name='phone-fleet-ios-control', daemon=True).start()
 
@@ -291,6 +292,7 @@ class PhoneFleet:
                 for ident in list(self._ios):
                     if ident not in wanted:
                         self._ios.pop(ident, None)
+                        self._ios_errors.pop(ident, None)
                         self._meta.pop(ident, None)
                         self._snap.pop(ident, None)
                         self._snap_ok.pop(ident, None)
@@ -347,14 +349,18 @@ class PhoneFleet:
                 control = self._ios_controls.get(ident)
                 controlling = control is not None
                 remaining = max(0, int(90 - (time.time() - control['last_input']))) if control else 0
+                failed_at = self._ios_errors.get(ident)
+                start_failed = bool(failed_at and time.time() - failed_at < 60)
+                control_ready = bool(controlling or wda_ready(timeout=0.35))
                 devices.append({
                     'id': ident, 'kind': 'ios', 'label': meta['label'], 'model': meta['model'],
                     'online': online, 'mode': 'snapshot', 'quality': '', 'width': width, 'height': height,
                     'controlling': controlling, 'control_remaining': remaining,
                     'capabilities': {'tap': True, 'swipe': True, 'key': True, 'text': 'ascii', 'multi_touch': False},
-                    'error': 'phone_frame_unavailable' if ident in delayed else '',
-                    'frame_at': snaps.get(ident, 0), 'controllable': XCTESTRUN.is_file(),
-                    'control_reason': '' if XCTESTRUN.is_file() else 'wda_unavailable',
+                    'error': 'phone_frame_unavailable' if ident in delayed and not start_failed else 'phone_control_unavailable' if start_failed else '',
+                    'frame_at': snaps.get(ident, 0), 'controllable': bool(XCTESTRUN.is_file() and not start_failed),
+                    'control_ready': control_ready,
+                    'control_reason': 'wda_start_failed' if start_failed else 'wda_start_required' if XCTESTRUN.is_file() and not control_ready else '' if XCTESTRUN.is_file() else 'wda_unavailable',
                 })
         devices.sort(key=lambda row: (0 if row['kind'] == 'android' else 1, row['label'].lower(), row['id']))
         return {
@@ -484,14 +490,19 @@ class PhoneFleet:
             self._wda.ensure(device.udid)
             client = WdaClient()
         except Exception:
+            with self._lock:
+                self._ios_errors[ident] = time.time()
             raise ValueError('phone_control_unavailable') from None
         try:
             lease = self._lease_class()('ios', key='ios-' + ident)
             lease.__enter__()
         except Exception:
+            with self._lock:
+                self._ios_errors[ident] = time.time()
             client.close()
             raise ValueError('phone_indicator_unavailable') from None
         with self._lock:
+            self._ios_errors.pop(ident, None)
             self._ios_controls[ident] = {'client': client, 'lease': lease, 'size': client.size, 'last_input': time.time()}
         return self.status()
 

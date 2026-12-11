@@ -18,8 +18,9 @@ Use now_beijing, weekday_beijing and tomorrow_weekday_beijing verbatim; do not
 guess weekdays or ask the user to confirm dates already supplied by the server.
 An unsent writing request is a draft. Do not invent an overdue shipment, order
 number, prior agreement or customer fact; use placeholders for missing specifics.
-For current news, public research, recommendations or external facts, use the
-available commerce_web_search and commerce_web_read tools. The visible business
+For current news, public research, recommendations or external facts, request
+commerce_web_search or commerce_web_read through the inspect decision; they are
+not callable functions. The visible business
 page supplies context; it does not restrict public search to that page's topic.
 For several regions, query them separately with the search regions array; today
 means the Beijing calendar window in current_time, not an arbitrary rolling day.
@@ -127,7 +128,13 @@ for missing business information. Actual business impact stays unknown.
 
 # Structured transports require an envelope and encoded arguments. Giving both
 # protocols' examples in one prompt caused settled native answers to be rejected.
-STRUCTURED_SYSTEM=SYSTEM.replace(DECISION_FORMAT, '''Return ONLY JSON matching output_schema, with one of these envelope shapes:
+STRUCTURED_SYSTEM=SYSTEM.replace(DECISION_FORMAT, '''You have no callable functions or native tools in this session. Never emit
+tool-call markup (DSML, <tool_call>, run_code or similar). The request's tools
+list is a menu of read requests only: return any read as the inspect JSON below,
+with arguments_json as a JSON string. Put no prose, preamble or reasoning in the
+text answer; it must be the single JSON value alone.
+
+Return ONLY JSON matching output_schema, with one of these envelope shapes:
 {"decision":{"phase":"inspect","calls":[{"tool":"commerce_runtime_status","arguments_json":"{}"}]}}
 or {"decision":{"phase":"answer","answer":"...","questions":[],"evidence_refs":[],"proposals":[]}}.
 For inspect, encode the exact allowed arguments object as arguments_json. Native

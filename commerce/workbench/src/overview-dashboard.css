@@ -203,6 +203,7 @@
  .r-dashboard .r-overview-metrics>div{padding:12px 14px;min-height:90px}
  .r-dashboard .r-overview-metrics>div:nth-child(odd){border-left:0}
  .r-dashboard .r-overview-metrics>div:nth-child(n+3){border-top:1px solid var(--ui-color-border)}
+ .r-dashboard .r-tabs.r-dashboard-filters{flex-wrap:wrap;overflow:visible;gap:6px 4px}
  .r-work-queue-labels{display:none}
  .r-dashboard .r-notice{grid-template-columns:28px minmax(0,1fr) auto;gap:5px 9px;min-height:96px;padding:12px 0!important}
  .r-dashboard .r-notice-symbol{grid-row:1/3;align-self:start;margin-top:2px}
@@ -241,3 +242,108 @@
  .r-dashboard .r-dashboard-actions>.ui-button,.r-dashboard .r-statistics-sync>.ui-button{min-height:44px}
 }
 @media(max-width:767px){.r-main .r-page.r-dashboard{padding:18px 16px 28px}}
+
+
+
+/* The daily brief groups the operating date, scope and actionable system notices. */
+.r-work-brief {
+  display:grid;
+  gap:var(--ui-space-5);
+  align-items:center;
+  padding:clamp(16px,2cqi,28px);
+  margin-bottom:var(--ui-space-5);
+  border-block:1px solid var(--ui-color-border);
+  background:linear-gradient(110deg,color-mix(in srgb,var(--ui-color-brand) 6%,var(--ui-color-surface)),var(--ui-color-surface) 64%);
+}
+.r-main .r-work-brief .r-dashboard-heading {display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;margin:0}
+.r-work-date {display:block;margin-bottom:6px;color:var(--ui-color-muted);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+.r-work-brief .r-dashboard-heading h1 {font-size:clamp(24px,2.4cqi,32px);letter-spacing:-.035em;line-height:1.22}
+.r-work-brief .r-dashboard-actions{flex-shrink:0}
+.r-work-brief .r-overview-command {margin:0;gap:0;padding-inline-start:var(--ui-space-4);border-inline-start:1px solid var(--ui-color-border)}
+.r-work-brief .r-overview-command li {border:0;border-radius:0;padding:8px 0;gap:10px;background:transparent}
+.r-work-brief .r-overview-command li+li {border-top:1px solid var(--ui-color-border)}
+.r-work-brief .r-overview-command strong {display:block;font-size:14px;color:var(--ui-color-text)}
+.r-work-brief .r-overview-command li>span:not(.r-icon) {color:var(--ui-color-muted);font-size:12px}
+.r-dashboard .r-unassigned {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;margin:0 0 12px;padding:8px 12px;gap:8px;border:0;border-radius:var(--ui-radius-control);background:var(--ui-color-warning-soft);color:var(--ui-color-warning)}
+.r-dashboard .r-unassigned>span {padding:0}
+.r-dashboard .r-unassigned button {color:inherit}
+.r-dashboard .r-dashboard-panel>header h2 {font-size:18px;letter-spacing:-.035em}
+.r-dashboard .r-work-queue-labels {border-radius:0;border-block:1px solid var(--ui-color-border);background:transparent}
+.r-dashboard .r-overview-metrics>div>strong {font-size:clamp(23px,12cqi,36px);letter-spacing:-.04em}
+.r-dashboard .r-overview-metrics>div:first-child>strong {color:var(--ui-color-brand)}
+@container dashboard (min-width:820px){
+  .r-work-brief:has(.r-overview-command) {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .r-dashboard .r-dashboard-panel.r-panel {padding:24px}
+}
+@container dashboard (max-width:819px){
+  .r-work-brief {gap:12px}
+  .r-work-brief .r-dashboard-heading>div:first-child {width:auto;flex:1 1 180px}
+  .r-work-brief .r-dashboard-actions {width:auto;justify-content:flex-start}
+  .r-work-brief .r-work-date {margin-bottom:4px}
+  .r-work-brief .r-overview-command {border-inline-start:0;border-top:1px solid var(--ui-color-border);padding-inline-start:0}
+}
+
+/* Two independent reading columns keep a long queue from pushing sales below it. */
+.r-operating-desk {
+  display:grid;
+  grid-template-columns:minmax(0, .95fr) minmax(0, 1.15fr);
+  align-items:start;
+  gap:var(--ui-space-4);
+  margin-bottom:var(--ui-space-4);
+}
+.r-desk-work,.r-desk-figures {display:grid;min-width:0;gap:var(--ui-space-4)}
+.r-dashboard .r-desk-figures>.r-overview-metrics {
+  margin:0;border:0;background:transparent;overflow:visible;
+  grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ui-space-2);
+}
+.r-dashboard .r-desk-figures .r-overview-metrics>div {
+  padding:14px 16px;min-height:96px;
+  border:1px solid var(--ui-color-border);border-radius:var(--ui-radius-card);
+  background:var(--ui-color-surface);
+}
+.r-dashboard .r-desk-figures .r-overview-metrics>div:first-child {
+  border-color:color-mix(in srgb,var(--ui-color-brand) 24%,var(--ui-color-border));
+  background:linear-gradient(110deg,var(--ui-color-brand-soft),var(--ui-color-surface));
+}
+.r-desk-figures .r-overview-metrics>div>span {padding-inline-end:27px}
+.r-dashboard .r-desk-figures .r-metric-icon {
+  position:absolute;inset:10px 12px auto auto;display:grid;place-items:center;
+  width:26px;height:26px;border-radius:50%;background:var(--ui-color-surface-alt);color:var(--ui-color-muted);
+}
+.r-desk-figures .r-metric-icon .r-icon svg {width:15px;height:15px}
+.r-dashboard .r-desk-figures .r-overview-metrics>div:first-child .r-metric-icon {color:var(--ui-color-brand)}
+.r-desk-figures .r-dashboard-chart {container:figure-panel/inline-size}
+@container figure-panel (min-width:480px){
+  .r-dashboard .r-statistics-columns {grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:24px}
+  .r-statistics-columns>section+section {border-inline-start:1px solid var(--ui-color-border);padding-inline-start:20px}
+}
+.r-dashboard .r-statistics-bars li {align-items:baseline}
+.r-dashboard .r-statistics-bars strong {font-variant-numeric:tabular-nums}
+.r-dashboard .r-statistics-track {height:6px}
+.r-operating-desk .r-product-progress-name>.r-icon {flex:0 0 auto}
+.r-dashboard-priorities[data-empty=true] .r-empty {min-height:0;padding:8px 0;text-align:start}
+.r-dashboard-priorities .r-dashboard-priority-footer:empty {display:none}
+.r-dashboard .r-operating-desk .r-product-progress-name {width:100%}
+.r-dashboard .r-work-brief {background:transparent;border-top:0;padding:0 0 16px;margin-bottom:16px}
+.r-workflow-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.r-workflow-step{display:flex;align-items:center;gap:10px;padding:11px 14px;border:1px solid var(--ui-color-border);border-radius:var(--ui-radius-card);background:var(--ui-color-surface);text-align:left;justify-content:flex-start;min-width:0;transition:border-color .15s ease,background-color .15s ease,box-shadow .15s ease}
+.r-workflow-step:hover{border-color:color-mix(in srgb,var(--ui-color-brand) 42%,var(--ui-color-border));background:var(--ui-color-surface);box-shadow:0 2px 8px rgba(15,23,42,.05)}
+.r-workflow-step:hover .r-workflow-num{background:var(--ui-color-brand);color:var(--ui-color-on-brand)}
+.r-workflow-step:hover>.r-icon{color:var(--ui-color-brand);transform:translateX(2px)}
+.r-workflow-num{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;flex:none;background:var(--ui-color-brand-soft);color:var(--ui-color-brand);font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;transition:background-color .15s ease,color .15s ease}
+.r-workflow-step>span:nth-child(2){display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.r-workflow-step strong{font-size:13px;font-weight:600;color:var(--ui-color-text);line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r-workflow-step small{font-size:11px;color:var(--ui-color-muted);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r-workflow-step>.r-icon{flex:none;color:var(--ui-color-muted);transition:transform .15s ease,color .15s ease}
+.r-workflow-step>.r-icon svg{width:15px;height:15px}
+@container dashboard (max-width:899px){.r-workflow-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container dashboard (max-width:520px){.r-workflow-strip{grid-template-columns:minmax(0,1fr)}}
+.r-dashboard .r-work-brief .r-inline-source {letter-spacing:normal}
+@container dashboard (max-width:899px){
+  .r-operating-desk {grid-template-columns:minmax(0,1fr);grid-template-areas:"queue" "metrics" "product" "chart"}
+  .r-desk-work,.r-desk-figures {display:contents}
+  .r-dashboard-priorities {grid-area:queue}
+  .r-desk-work>.r-dashboard-products {grid-area:product}
+  .r-desk-figures>.r-overview-metrics {grid-area:metrics}
+  .r-desk-figures>.r-dashboard-chart {grid-area:chart}
+}

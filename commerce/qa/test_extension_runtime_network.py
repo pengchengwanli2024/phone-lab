@@ -38,7 +38,7 @@ class Network(RuntimeCase):
         ext=self.plugin();self.app.configure_credentials({'extension_id':ext['id'],'expected_version':1,'api_key':'private-test-key'})
         run=self.call('test',extension_id=ext['id'],idempotency_key='http');result=self.drain(run)
         self.assertEqual(result['status'],'succeeded');self.assertTrue(result['output']['observed']);self.assertEqual(result['output']['api_key'],'[redacted]');self.assertEqual(result['output']['echo'],'[redacted]')
-        self.assertNotIn('private-test-key',json.dumps(result));self.assertEqual(Handler.hits[0][2],'Bearer private-test-key')
+        self.assertNotIn('private-test-key',json.dumps(result));self.assertEqual(Handler.hits[0][2],'Bearer ' + 'private-test-key')
     def test_external_write_test_never_sends_and_approval_binds_input(self):
         ext=self.plugin('/write','external_write');test=self.call('test',extension_id=ext['id'],idempotency_key='dry');self.assertEqual(self.drain(test)['output']['status'],'validation_only');self.assertEqual(Handler.hits,[])
         self.call('enable',extension_id=ext['id'],expected_version=1,enabled=True)

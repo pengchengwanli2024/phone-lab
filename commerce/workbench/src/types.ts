@@ -49,7 +49,23 @@ export interface Thread {
   turns: { id: string; question: string; run: Run }[]; latest_run: Run | null;
   has_more?: boolean; next_cursor?: string;
 }
-export interface OpsAlert { id: string; title: string; status: string; severity: string; detail: string; kind: string; sku?: string; store_id?: string; source_ref?: string }
+export interface AlertHandling {
+  status: 'unassigned' | 'assigned' | 'deferred' | 'resolved' | 'reopened';
+  assignee: string | null; due_at: string | null;
+  due_state: 'none' | 'scheduled' | 'due_soon' | 'overdue';
+  deferred_until: string | null; defer_state: 'none' | 'active' | 'elapsed';
+  defer_reason: string | null; resolution_note: string | null;
+  resolved_event_id: string | null; resolved_source_sha256: string | null;
+  revision: number; updated_at: string | null; source_current: boolean;
+}
+export interface OpsAlert {
+  id: string; title: string; status: string; severity: string; detail: string; kind: string;
+  sku?: string; store_id?: string; source_ref?: string; platform?: string; market?: string;
+  warehouse?: string; order_id?: string | null; observed_at?: string; source?: string;
+  source_event_id?: string; source_sha256?: string; alert_sha256?: string;
+  rules?: { max_age_minutes?: number; dispatch_warning_hours?: number; overstock_days?: number };
+  handling?: AlertHandling;
+}
 export interface LiveStatus {
   configured: boolean; orders_scope_confirmed: boolean;
   orders?: { available: boolean; fresh: boolean; count?: number };

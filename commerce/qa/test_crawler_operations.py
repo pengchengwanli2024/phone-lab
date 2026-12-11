@@ -38,7 +38,9 @@ class CrawlerOperations(unittest.TestCase):
         self.assertGreaterEqual(retry['not_before'],job['created_at']+89)
         self.assertFalse(self.jobs.work_once())
     def test_quota_stops_new_process_and_creates_alert(self):
-        with (self.jobs.directory/'synthetic-sparse').open('wb') as output:output.truncate(200_000_001)
+        with (self.jobs.directory/'synthetic-sparse').open('wb') as output:output.truncate(self.jobs.capacity.limit + 1)
+        listing=self.jobs.listing()
+        self.assertEqual(listing['private_evidence_limit_bytes'],listing['capacity']['limit_bytes'])
         job=self.jobs.request('federal-reserve-press','synthetic-quota');self.jobs.work_once()
         self.assertEqual(self.jobs.get(job['id'])['error'],'collection_evidence_quota_reached')
         self.assertEqual({a['code'] for a in self.jobs.listing()['alerts']},{'collection_evidence_quota_reached','collection_storage_warning'})

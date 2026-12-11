@@ -16,6 +16,15 @@ class LayeredMemory:
         with self.core.db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS knowledge_layers(id TEXT PRIMARY KEY,document TEXT NOT NULL,status TEXT NOT NULL,revision INTEGER NOT NULL,created REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS knowledge_layer_requests(key TEXT PRIMARY KEY,sha256 TEXT NOT NULL,memory_id TEXT NOT NULL)')
+            db.execute(
+                'CREATE TABLE IF NOT EXISTS memory_evaluations('
+                'id TEXT PRIMARY KEY,document TEXT NOT NULL,status TEXT NOT NULL,'
+                'revision INTEGER NOT NULL,created REAL NOT NULL,updated REAL NOT NULL)'
+            )
+            db.execute(
+                'CREATE TABLE IF NOT EXISTS memory_evaluation_requests('
+                'key TEXT PRIMARY KEY,sha256 TEXT NOT NULL,evaluation_id TEXT NOT NULL)'
+            )
 
     def _once(self, db, key, body, make):
         text(key);sha = digest(body)
@@ -175,8 +184,272 @@ class LayeredMemory:
     def invoke(self, name, args):
         action = name.removeprefix('commerce_memory_')
         if action in ('confirm', 'withdraw'):return self.decide(action, **args)
+        if action.startswith('evaluation_'):return self.evaluation(action, args)
         return {'propose': self.propose, 'get': self.get, 'summarize': self.summarize, 'list': self.listing,
                 'search': self.search, 'sources': self.sources}[action](**args)
+
+    def evaluation(self, action, args):
+        methods = {
+            'evaluation_prepare': self.evaluation_prepare,
+            'evaluation_run': self.evaluation_run,
+            'evaluation_get': self.evaluation_get,
+            'evaluation_list': self.evaluation_list,
+        }
+        method = methods.get(action)
+        if method is None:
+            raise ValueError('unknown_tool')
+        try:
+            return method(**args)
+        except TypeError:
+            raise ValueError('memory_evaluation_invalid_arguments') from None
+
+    @staticmethod
+    def _evaluation_cases(cases):
+        if type(cases) is not list or not 1 <= len(cases) <= 20:
+            raise ValueError('memory_evaluation_invalid_cases')
+        output, seen = [], set()
+        for item in cases:
+            if type(item) is not dict or set(item) != {'id', 'query', 'expected_ids', 'forbidden_ids'}:
+                raise ValueError('memory_evaluation_invalid_cases')
+            ident = item['id']
+            if (
+                not isinstance(ident, str)
+                or not 1 <= len(ident) <= 80
+                or ident in seen
+                or any(ord(char) < 32 for char in ident)
+            ):
+                raise ValueError('memory_evaluation_invalid_cases')
+            seen.add(ident)
+            query = item['query']
+            if (
+                not isinstance(query, str)
+                or not 1 <= len(query) <= 100
+                or any(ord(char) < 32 for char in query)
+            ):
+                raise ValueError('memory_evaluation_invalid_cases')
+            expected, forbidden = item['expected_ids'], item['forbidden_ids']
+            for values in (expected, forbidden):
+                if (
+                    type(values) is not list
+                    or len(values) > 20
+                    or len(set(values)) != len(values)
+                    or any(not isinstance(value, str) or not 1 <= len(value) <= 160 for value in values)
+                ):
+                    raise ValueError('memory_evaluation_invalid_cases')
+            if not expected and not forbidden:
+                raise ValueError('memory_evaluation_invalid_cases')
+            output.append(
+                {
+                    'id': ident,
+                    'query': query.strip(),
+                    'expected_ids': sorted(expected),
+                    'forbidden_ids': sorted(forbidden),
+                }
+            )
+        return output
+
+    def _evaluation_load(self, ident):
+        if not isinstance(ident, str) or not ident:
+            raise ValueError('memory_evaluation_not_found')
+        with self.core.db() as db:
+            row = db.execute(
+                'SELECT id,document,status,revision,created,updated '
+                'FROM memory_evaluations WHERE id=?',
+                (ident,),
+            ).fetchone()
+        if row is None:
+            raise ValueError('memory_evaluation_not_found')
+        return {
+            'id': row[0],
+            'document': json.loads(row[1]),
+            'status': row[2],
+            'revision': row[3],
+            'created_at': row[4],
+            'updated_at': row[5],
+        }
+
+    @staticmethod
+    def _evaluation_case_result(case, result):
+        hits = {hit['id'] for hit in result.get('hits', [])}
+        missing = sorted(set(case['expected_ids']) - hits)
+        unexpected = sorted(set(case['forbidden_ids']) & hits)
+        passed = (
+            result.get('scope_status') == 'current'
+            and not result.get('truncated')
+            and not missing
+            and not unexpected
+        )
+        return {
+            'case_id': case['id'],
+            'query': case['query'],
+            'passed': passed,
+            'hit_ids': sorted(hits),
+            'missing_expected_ids': missing,
+            'forbidden_hit_ids': unexpected,
+            'scope_status': result.get('scope_status'),
+            'truncated': bool(result.get('truncated')),
+            'observed_sha256': digest(result),
+        }
+
+    def _evaluation_public(self, row, check_current=True):
+        from copilot.memory_scope import retrieve, scope_binding
+        doc = row['document']
+        current_binding = scope_binding(self.service, doc['context'])
+        current = current_binding == doc['scope_binding_sha256']
+        results = doc.get('results', [])
+        status = row['status']
+        if check_current and current and results:
+            try:
+                for case, saved in zip(doc['cases'], results, strict=True):
+                    current_result = retrieve(self.service, doc['context'], case['query'])
+                    if digest(current_result) != saved['observed_sha256']:
+                        current = False
+                        status = 'stale'
+                        break
+            except ValueError:
+                current = False
+                status = 'stale'
+        if not current:
+            status = 'stale'
+        return {
+            'schema': 'commerce-memory-evaluation-v1',
+            'id': row['id'],
+            'context': doc['context'],
+            'context_sha256': digest(doc['context']),
+            'scope_binding_sha256': doc['scope_binding_sha256'],
+            'synthetic': doc['synthetic'],
+            'sample_kind': 'synthetic' if doc['synthetic'] else 'real',
+            'cases': doc['cases'],
+            'results': results,
+            'revision': row['revision'],
+            'status': status,
+            'source_or_context_current': current,
+            'counts': {
+                'cases': len(doc['cases']),
+                'passed': sum(item['passed'] for item in results),
+                'failed': sum(not item['passed'] for item in results),
+            },
+            'quality_scope': 'deterministic_retrieval_not_semantic_business_quality',
+            'independently_verified': False,
+            'model_called': False,
+            'external_execution_allowed': False,
+            'created_at': row['created_at'],
+            'updated_at': row['updated_at'],
+        }
+
+    def evaluation_prepare(self, context, cases, confirmed, idempotency_key):
+        from copilot.memory_scope import resolve
+        if confirmed is not True:
+            raise ValueError('memory_evaluation_confirmation_required')
+        text(idempotency_key, 160)
+        normalized = self._evaluation_cases(cases)
+        selected = resolve(self.service, context)
+        if selected is None:
+            raise ValueError('memory_evaluation_scope_unavailable')
+        body = {'context': context, 'cases': normalized}
+        fingerprint = digest({'action': 'prepare', **body})
+        with self.core.atomic() as db:
+            old = db.execute(
+                'SELECT sha256,evaluation_id FROM memory_evaluation_requests WHERE key=?',
+                (idempotency_key,),
+            ).fetchone()
+            if old:
+                if old[0] != fingerprint:
+                    raise ValueError('memory_evaluation_idempotency_conflict')
+                return {**self.evaluation_get(old[1]), 'replayed': True}
+            ident = 'memeval_' + uuid.uuid4().hex
+            now = time.time()
+            document = {
+                **body,
+                'scope': selected['scope'],
+                'synthetic': selected['synthetic'],
+                'scope_binding_sha256': digest(selected),
+                'results': [],
+            }
+            db.execute(
+                'INSERT INTO memory_evaluations VALUES (?,?,?,?,?,?)',
+                (ident, encoded(document), 'ready', 1, now, now),
+            )
+            db.execute(
+                'INSERT INTO memory_evaluation_requests VALUES (?,?,?)',
+                (idempotency_key, fingerprint, ident),
+            )
+        return {**self.evaluation_get(ident), 'replayed': False}
+
+    def evaluation_run(self, evaluation_id, expected_revision, confirmed, idempotency_key):
+        from copilot.memory_scope import retrieve
+        if confirmed is not True:
+            raise ValueError('memory_evaluation_confirmation_required')
+        text(idempotency_key, 160)
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise ValueError('memory_evaluation_revision_conflict')
+        fingerprint = digest(
+            {'action': 'run', 'evaluation_id': evaluation_id, 'revision': expected_revision}
+        )
+        with self.core.atomic() as db:
+            old = db.execute(
+                'SELECT sha256,evaluation_id FROM memory_evaluation_requests WHERE key=?',
+                (idempotency_key,),
+            ).fetchone()
+            if old:
+                if old[0] != fingerprint:
+                    raise ValueError('memory_evaluation_idempotency_conflict')
+                return {**self.evaluation_get(old[1]), 'replayed': True}
+            row = self._evaluation_load(evaluation_id)
+            current = self._evaluation_public(row)
+            if current['status'] == 'stale':
+                raise ValueError('memory_evaluation_scope_changed')
+            if row['revision'] != expected_revision:
+                raise ValueError('memory_evaluation_revision_conflict')
+            results = [
+                self._evaluation_case_result(
+                    case,
+                    retrieve(self.service, row['document']['context'], case['query']),
+                )
+                for case in row['document']['cases']
+            ]
+            status = (
+                'passed_deterministic_retrieval'
+                if all(item['passed'] for item in results)
+                else 'needs_review'
+            )
+            document = {**row['document'], 'results': results}
+            db.execute(
+                'UPDATE memory_evaluations SET document=?,status=?,revision=revision+1,updated=? WHERE id=?',
+                (encoded(document), status, time.time(), evaluation_id),
+            )
+            db.execute(
+                'INSERT INTO memory_evaluation_requests VALUES (?,?,?)',
+                (idempotency_key, fingerprint, evaluation_id),
+            )
+        return {**self.evaluation_get(evaluation_id), 'replayed': False}
+
+    def evaluation_get(self, evaluation_id):
+        return self._evaluation_public(self._evaluation_load(evaluation_id))
+
+    def evaluation_list(self, synthetic=None, offset=0, limit=20):
+        if synthetic is not None and type(synthetic) is not bool:
+            raise ValueError('memory_evaluation_invalid_mode')
+        if type(offset) is not int or not 0 <= offset <= 10000 or type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError('memory_evaluation_invalid_pagination')
+        params, where = [], ''
+        if synthetic is not None:
+            where = " WHERE json_extract(document,'$.synthetic')=?"
+            params.append(int(synthetic))
+        with self.core.db() as db:
+            rows = db.execute(
+                'SELECT id FROM memory_evaluations' + where + ' ORDER BY updated DESC,rowid DESC LIMIT ? OFFSET ?',
+                (*params, limit + 1, offset),
+            ).fetchall()
+        items = [self.evaluation_get(row[0]) for row in rows[:limit]]
+        return {
+            'items': items,
+            'offset': offset,
+            'next_offset': offset + limit if len(rows) > limit else None,
+            'quality_scope': 'deterministic_retrieval_not_semantic_business_quality',
+            'model_called': False,
+            'external_execution_allowed': False,
+        }
 
 
 def definitions(schema):
@@ -185,6 +458,13 @@ def definitions(schema):
     binding = schema({'source_id': s, 'version': {'type': 'integer', 'minimum': 1}, 'sha256': s,
                       'record_key': s, 'quote': {'type': 'string', 'minLength': 1, 'maxLength': 6000}},
                      ['source_id', 'version', 'sha256', 'record_key', 'quote'])
+    context = {'type': 'object', 'description': 'Exact frozen product/case/task context.'}
+    cases = {
+        'type': 'array',
+        'minItems': 1,
+        'maxItems': 20,
+        'items': {'type': 'object', 'description': 'Query with expected and forbidden stable evidence IDs.'},
+    }
     return [
         ('commerce_memory_sources', '读取已有业务资料L1来源；导入不等于核实，不复制原始资料。', schema(mode, ['synthetic'])),
         ('commerce_memory_list', '读取同一合成/真实范围的L2/L3及当前失效状态。', schema(mode, ['synthetic'])),
@@ -201,4 +481,15 @@ def definitions(schema):
         ('commerce_memory_summarize', '按同范围已确认且有效事实生成确定性摘录摘要L3；不增加新断言或调用模型。', schema({
             'fact_ids': {'type': 'array', 'items': s, 'minItems': 1, 'maxItems': 20}, 'title': s, 'idempotency_key': s},
             ['fact_ids', 'title', 'idempotency_key'])),
+        ('commerce_memory_evaluation_prepare', '保存绑定冻结上下文和范围的确定性记忆检索评价集；不调用模型', schema({
+            'context': context, 'cases': cases, 'confirmed': {'type': 'boolean'}, 'idempotency_key': s},
+            ['context', 'cases', 'confirmed', 'idempotency_key'])),
+        ('commerce_memory_evaluation_run', '运行确定性记忆检索评价并记录命中/缺失；不代表语义业务质量', schema({
+            'evaluation_id': s, 'expected_revision': {'type': 'integer', 'minimum': 1},
+            'confirmed': {'type': 'boolean'}, 'idempotency_key': s},
+            ['evaluation_id', 'expected_revision', 'confirmed', 'idempotency_key'])),
+        ('commerce_memory_evaluation_get', '读取记忆检索评价、命中差异和当前失效状态；不调用模型', schema({'evaluation_id': s}, ['evaluation_id'])),
+        ('commerce_memory_evaluation_list', '分开列出合成/真实记忆评价；不调用模型', schema({
+            'synthetic': {'type': 'boolean'}, 'offset': {'type': 'integer', 'minimum': 0, 'maximum': 10000},
+            'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}}, [])),
     ]

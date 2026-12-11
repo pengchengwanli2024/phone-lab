@@ -18,6 +18,11 @@ function fixture(apiOverride,options={}){
 test('sources expose mainland platforms, original quote and generated media separately',async()=>{
  const f=fixture();await f.c.enter('case-a');const h=f.c.view();assert.match(h,/1688/);assert.match(h,/原始供货源/);assert.match(h,/AI/);assert.match(h,/8/);
 });
+test('document sources use a document-specific image empty state',async()=>{
+ const f=fixture((tool,args)=>{if(tool.endsWith('_get')){const d=data(args.case_id);d.sources[0]={...d.sources[0],kind:'document',label:'标准元数据',quote_ids:[],images:[]};return d;}});
+ await f.c.enter('case-a');const h=f.c.view();
+ assert.match(h,/该文档未登记图片附件/);assert.doesNotMatch(h,/原始图片尚未取得/);
+});
 test('editing supplier keeps original quote binding and saves exact case/version',async()=>{
  const f=fixture();await f.c.enter('case-a');await f.c.action('source-edit',{dataset:{entry:sourceRow.id}});
  f.c.input({dataset:{peField:'label'},value:'修改后的供货源'});
@@ -80,11 +85,19 @@ test('editing URL list preserves roles of unchanged generated/document links',as
  f.c.input({dataset:{peField:'image_links'},value:'https://example.com/ai.png\nhttps://example.com/new.png'});await f.c.action('source-save',{dataset:{}});
  const images=f.calls.find(x=>x.tool.endsWith('_source_save')).args.payload.images;assert.equal(images[0].role,'generated');assert.equal(images[1].role,'original');
 });
-test('image reads restart on refreshed generation and the old result cannot overwrite',async()=>{
+test('image reads restart on refresh and fill each matching view without applying an old result',async()=>{
  const pending=[];let imageCalls=0;const f=fixture((t,a)=>{if(t.endsWith('_get')){const d=data(a.case_id);d.sources[0].images=[{url:'',media_id:'image-a',label:'原图',role:'original'}];return d;}if(t.endsWith('_image')){imageCalls++;return new Promise(r=>pending.push(r));}});
- const node={dataset:{entry:sourceRow.id,index:'0'},innerHTML:'',textContent:''};f.document.querySelectorAll=()=>[node];f.document.getElementById=()=>node;
+ const key=sourceRow.id+':'+sourceRow.sha256+':0';
+ const node={dataset:{entry:sourceRow.id,sourceSha:sourceRow.sha256,index:'0',peImage:key},innerHTML:''};
+ const duplicate=structuredClone(node);
+ const unrelated={dataset:{entry:sourceRow.id,sourceSha:'older',index:'0',peImage:sourceRow.id+':older:0'},innerHTML:''};
+ f.document.querySelectorAll=()=>[node,duplicate,unrelated];
  await f.c.enter('case-a');f.c.afterRender();await f.c.enter('case-a',{force:true});f.c.afterRender();assert.equal(imageCalls,2);
- const result={status:'archived',mime:'image/png',content_base64:'b3JpZw==',next_offset:null};pending[1](result);await new Promise(r=>setTimeout(r,0));assert.match(node.innerHTML,/<img/);const current=node.innerHTML;pending[0](result);await new Promise(r=>setTimeout(r,0));assert.equal(node.innerHTML,current);f.c.dispose();
+ const result={status:'archived',mime:'image/png',content_base64:'b3JpZw==',next_offset:null};
+ pending[1](result);await new Promise(r=>setTimeout(r,0));assert.match(node.innerHTML,/<img/);
+ assert.equal(duplicate.innerHTML,node.innerHTML);assert.equal(unrelated.innerHTML,'');
+ const current=node.innerHTML;pending[0]({...result,content_base64:'b2xk'});await new Promise(r=>setTimeout(r,0));
+ assert.equal(node.innerHTML,current);assert.equal(duplicate.innerHTML,current);f.c.dispose();
 });
 
 test('unchanged save with unknown receipt remains pending across navigation',async()=>{
@@ -102,7 +115,7 @@ test('active mutation remains guarded after explicit editor discard, then settle
 
 test('private image previews use the existing data-image policy rather than blob image URLs',async()=>{
  const f=fixture((t,a)=>{if(t.endsWith('_get')){const d=data(a.case_id);d.sources[0].images=[{url:'',media_id:'image-a',label:'原图',role:'original'}];return d;}if(t.endsWith('_image'))return {status:'archived',mime:'image/png',content_base64:'b3JpZw==',next_offset:null};});
- const node={dataset:{entry:sourceRow.id,index:'0'},innerHTML:''};f.document.querySelectorAll=()=>[node];f.document.getElementById=()=>node;
+ const node={dataset:{entry:sourceRow.id,index:'0',peImage:sourceRow.id+':'+sourceRow.sha256+':0'},innerHTML:''};f.document.querySelectorAll=()=>[node];
  await f.c.enter('case-a');f.c.afterRender();await new Promise(r=>setTimeout(r,0));assert.match(f.c.view(),/src="data:image\/png;base64,/);assert.doesNotMatch(f.c.view(),/src="blob:/);f.c.dispose();
 });
 
@@ -185,4 +198,76 @@ test('date validation feedback uses the domain date error and retains the source
  await f.c.enter('case-a');await f.c.action('source-edit',{dataset:{entry:sourceRow.id}});
  f.c.input({dataset:{peField:'observed_at'},value:'2026-11-17 12:00'});await f.c.action('source-save');
  assert.match(f.c.view(),/含时区的有效日期/);assert.match(f.c.view(),/2026-11-17 12:00/);assert.equal(f.c.hasUnsavedChanges(),true);
+});
+
+test('dossier read failures describe reading with an explicit recovery action', async () => {
+  let fail = true;
+  const f = fixture(() => { if (fail) throw Error('offline'); });
+  await f.c.enter('case-a');
+  assert.match(f.c.view(), /证据档案读取失败/);
+  assert.doesNotMatch(f.c.view(), /保存结果/);
+  fail = false;
+  await f.c.action('refresh');
+  fail = true;
+  await f.c.action('refresh');
+  assert.match(f.c.view(), /上次读取/);
+  assert.match(f.c.view(), /原始供货源/);
+});
+
+test('closing history or selecting a newer revision supersedes pending reads', async () => {
+  const pending = [];
+  const f = fixture(tool => {
+    if (tool.endsWith('_source_get')) return new Promise(resolve => pending.push(resolve));
+  });
+  await f.c.enter('case-a');
+  const open = revision => f.c.action('source-version', {dataset: {entry: sourceRow.id, revision}});
+  const first = open(1);
+  const second = open(2);
+  pending[1]({entry: {...sourceRow, label: '第二次选择'}});
+  await second;
+  pending[0]({entry: {...sourceRow, label: '第一次选择'}});
+  await first;
+  assert.match(f.c.view(), /第二次选择/);
+  assert.doesNotMatch(f.c.view(), /第一次选择/);
+  const third = open(1);
+  await f.c.action('history-close');
+  pending[2]({entry: {...sourceRow, label: '已经关闭的版本'}});
+  await third;
+  assert.doesNotMatch(f.c.view(), /已经关闭的版本/);
+});
+
+test('the latest review controls the current decision and superseded decisions remain in history',async()=>{
+ let fresh=true;
+ const f=fixture((_tool,args)=>{
+  const d=data(args.case_id);
+  const latest={decision:'hold',reason:'等待本规格原图',current:fresh,actor:'选品岗',checks:{},at:'2026-11-01T00:00:00Z'};
+  d.reviews=[latest,{...latest,reason:'早期通过意见',current:true,decision:'trial'}];
+  return d;
+ });
+ await f.c.enter('case-a');
+ let html=f.c.view(),history=html.indexOf('历史评审');
+ assert.ok(html.indexOf('试销判断')<html.indexOf('货源、竞品与原始资料'));
+ assert.match(html.slice(0,history),/等待本规格原图/);assert.doesNotMatch(html.slice(0,history),/早期通过意见/);
+ fresh=false;await f.c.enter('case-a',{force:true});
+ html=f.c.view();history=html.indexOf('历史评审');
+ assert.match(html.slice(0,history),/证据已变化，待重新评审/);
+ assert.doesNotMatch(html.slice(0,history),/等待本规格原图|早期通过意见/);
+ assert.match(html.slice(history),/等待本规格原图/);
+});
+
+test('the demand gap opens a scoped market source without writing until save',async()=>{
+ const f=fixture((tool,args)=>{
+  if(tool.endsWith('_get')){
+    const d=data(args.case_id);d.platforms.push({id:'ozon',label:'Ozon'});
+    d.readiness.gaps=['缺少已核对、注明时间窗的真实需求数据','原工作项尚未选用完整、有效且同币种的正式报价'];
+    return d;
+  }
+ });
+ await f.c.enter('case-a');
+ const html=f.c.view();assert.match(html,/尚待评审/);assert.match(html,/补充需求证据/);assert.match(html,/核对供应报价/);
+ await f.c.action('source-new',{dataset:{sourceKind:'market'}});
+ assert.deepEqual(f.calls.map(x=>x.tool),['commerce_product_evidence_get']);
+ f.c.input({dataset:{peField:'label'},value:'本店时间窗'});await f.c.action('source-save');
+ const saved=f.calls.find(x=>x.tool.endsWith('_source_save'));
+ assert.equal(saved.args.case_id,'case-a');assert.equal(saved.args.payload.kind,'market');assert.equal(saved.args.payload.platform,'ozon');
 });

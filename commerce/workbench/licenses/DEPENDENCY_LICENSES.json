@@ -1,0 +1,17 @@
+{
+  "schema": "commerce-node-license-evidence-v1",
+  "scope": "Exact installed-package evidence for locked Node entries whose package metadata does not declare an SPDX license.",
+  "packages": [
+    {
+      "package": "khroma",
+      "version": "2.1.0",
+      "license": "MIT",
+      "license_file": "node_modules/khroma/license",
+      "license_sha256": "66b333b0f66759a0b710459e03f7029abe17f4358114a128d2c972e642961b49",
+      "notice": "THIRD_PARTY_LICENSES.txt#khroma-2.1.0",
+      "source": "https://github.com/fabiospampinato/khroma",
+      "reviewed": true
+    }
+  ],
+  "full_transitive_legal_audit": false
+}

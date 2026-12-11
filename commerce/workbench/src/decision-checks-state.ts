@@ -7,12 +7,13 @@ export const titles:Record<Kind,string>={scorecard:'选品记分卡',demand:'需
 
 type Columns={text:readonly string[];number:readonly string[];flag?:readonly string[]};
 /** Columns per table; numeric columns become JSON numbers, empty cells are left out. */
-export const columns:Record<'scorecard'|'demand'|'competitor'|'events'|'claims',Columns>={
+export const columns:Record<'scorecard'|'demand'|'competitor'|'events'|'claims'|'milestones',Columns>={
   scorecard:{text:['sku','title','source','source_kind','review_dependency','promo_intensity','differentiation'],number:['net_margin_pct','estimated_acos_pct']},
   demand:{text:['id','source_id','source_type','independent_group','country_code','metric','unit','series_version','period','source_kind'],number:['value'],flag:['source_revoked']},
   competitor:{text:['id','platform','country_code','external_id','observed_at','source_id','series_version','currency'],number:['price','rating','review_count','rank'],flag:['source_revoked']},
   events:{text:['event_type','event_date','source'],number:['quantity']},
   claims:{text:['claim_ref','state'],number:['claimed_quantity']},
+  milestones:{text:['type','event_date','source_ref','note'],number:[]},
 };
 
 export class InputProblem extends Error {}
@@ -116,8 +117,9 @@ export const samples:Record<Kind,Form>={
   scorecard:{table:'sku,title,source,source_kind,review_dependency,net_margin_pct,promo_intensity,estimated_acos_pct,differentiation\nDEMO-A,示例收纳盒,合成示例,MANUAL_QUOTE,low,32,medium,12,buyer_visible\nDEMO-B,示例挂钩,合成示例,THIRD_PARTY_ESTIMATE,medium,18,high,15,unknown\nDEMO-C,示例毛巾架,合成示例,MANUAL_QUOTE,high,,low,20,unknown\nDEMO-D,示例同款收纳盒,合成示例,MANUAL_QUOTE,low,24,high,20,none'},
   demand:{country_code:'RU',query:'示例查询',as_of_month:'2025-12',months:'12',table:demandSample()},
   competitor:{table:'id,platform,country_code,external_id,observed_at,source_id,series_version,price,currency,rating,review_count,rank\ns1,ozon,RU,DEMO-1,2025-01-01,demo-export,v1,1000,RUB,4.6,120,\ns2,ozon,RU,DEMO-1,2025-01-08,demo-export,v1,900,RUB,4.5,131,12'},
-  shipment:{shipment_ref:'DEMO-SHIP',sku:'DEMO-A',expected_quantity:'100',shipped_date:'2025-01-01',as_of:'2025-03-01',proposed_claim_quantity:'5',in_transit_window_days:'',claim_window_days:'',
-    events:'event_type,quantity,event_date,source\nRECEIVED,90,2025-01-12,示例入库回执\nTRANSFER,3,2025-01-20,示例调拨记录',claims:'claim_ref,claimed_quantity,state'},
+  shipment:{platform:'ozon',store_id:'ozon-demo',market:'RU',warehouse:'示例仓库',shipment_ref:'DEMO-SHIP',sku:'DEMO-A',carrier_ref:'示例承运商',tracking_ref:'DEMO-TRACK',expected_quantity:'100',shipped_date:'2025-01-01',as_of:'2025-03-01',proposed_claim_quantity:'5',in_transit_window_days:'',claim_window_days:'',
+    events:'event_type,quantity,event_date,source\nRECEIVED,90,2025-01-12,示例入库回执\nTRANSFER,3,2025-01-20,示例调拨记录',claims:'claim_ref,claimed_quantity,state',
+    milestones:'type,event_date,source_ref,note\ndispatched,2025-01-01,示例出库回执,\npicked_up,2025-01-02,示例揽收回执,\nin_transit,2025-01-03,示例承运商轨迹,',record_source:'合成履约证据，仅用于界面验收'},
   experiment:{primary_metric:'转化率',changed_variables:'主图',higher_is_better:'true',baseline_trials:'1000',baseline_successes:'100',variant_trials:'1000',variant_successes:'150',min_sample_per_arm:'',external_interference:'',budget_cap:'',budget_spent:''},
 };
 const header=(text:string)=>text.split('\n')[0];
@@ -125,7 +127,7 @@ export const blank:Record<Kind,Form>={
   scorecard:{table:header(samples.scorecard.table)},
   demand:{country_code:'',query:'',as_of_month:'',months:'12',table:header(samples.demand.table)},
   competitor:{table:header(samples.competitor.table)},
-  shipment:{shipment_ref:'',sku:'',expected_quantity:'',shipped_date:'',as_of:'',proposed_claim_quantity:'',in_transit_window_days:'',claim_window_days:'',events:header(samples.shipment.events),claims:samples.shipment.claims},
+  shipment:{platform:'ozon',store_id:'',market:'RU',warehouse:'',shipment_ref:'',sku:'',carrier_ref:'',tracking_ref:'',expected_quantity:'',shipped_date:'',as_of:'',proposed_claim_quantity:'',in_transit_window_days:'',claim_window_days:'',events:header(samples.shipment.events),claims:samples.shipment.claims,milestones:header(samples.shipment.milestones),record_source:''},
   experiment:{primary_metric:'',changed_variables:'',higher_is_better:'true',baseline_trials:'',baseline_successes:'',variant_trials:'',variant_successes:'',min_sample_per_arm:'',external_interference:'',budget_cap:'',budget_spent:''},
 };
 

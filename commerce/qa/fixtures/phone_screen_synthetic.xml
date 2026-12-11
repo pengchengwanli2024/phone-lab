@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.systemui" content-desc="" clickable="false" enabled="true" bounds="[0,0][1080,80]">
+  <node index="0" text="受控中 · Phone-Lab" resource-id="android:id/title" class="android.widget.TextView" package="com.android.systemui" content-desc="" clickable="false" enabled="true" bounds="[20,10][400,70]" />
+</node>
+<node index="1" text="" resource-id="" class="android.widget.FrameLayout" package="org.phonelab.indicator" content-desc="控制提示" clickable="false" enabled="true" bounds="[900,10][1060,70]" />
+<node index="2" text="" resource-id="" class="android.widget.FrameLayout" package="com.example.shop" content-desc="" clickable="false" enabled="true" bounds="[0,80][1080,2400]">
+  <node index="0" text="搜索" resource-id="com.example.shop:id/search" class="android.widget.Button" package="com.example.shop" content-desc="" clickable="true" enabled="true" bounds="[40,120][240,200]" />
+  <node index="1" text="Поиск товаров" resource-id="" class="android.widget.EditText" package="com.example.shop" content-desc="" clickable="true" enabled="true" bounds="[260,120][1040,200]" />
+  <node index="2" text="加入购物车" resource-id="" class="android.widget.Button" package="com.example.shop" content-desc="" clickable="true" enabled="true" bounds="[40,600][540,700]" />
+  <node index="3" text="加入购物车" resource-id="" class="android.widget.Button" package="com.example.shop" content-desc="" clickable="true" enabled="true" bounds="[40,900][540,1000]" />
+  <node index="4" text="已售罄" resource-id="" class="android.widget.Button" package="com.example.shop" content-desc="" clickable="true" enabled="false" bounds="[40,1100][540,1200]" />
+  <node index="5" text="" resource-id="" class="android.view.View" package="com.example.shop" content-desc="" clickable="false" enabled="true" bounds="[0,1300][1080,1400]" />
+  <node index="6" text="屏幕外" resource-id="" class="android.widget.TextView" package="com.example.shop" content-desc="" clickable="false" enabled="true" bounds="[0,3000][1080,3100]" />
+  <node index="7" text="" resource-id="" class="android.widget.ImageButton" package="com.example.shop" content-desc="返回" clickable="true" enabled="true" bounds="[0,2200][120,2320]" />
+</node>
+</hierarchy>

@@ -23,7 +23,7 @@ const bundledInputs=new Set();
 const result=await build({absWorkingDir:here,entryPoints:['index.js'],bundle:true,minify:true,target:['chrome120','safari17'],format:'iife',write:false,outfile:'intel-map.bundle.js',legalComments:'eof',charset:'utf8',metafile:true,
   loader:{'.jpg':'dataurl','.png':'dataurl'},plugins:[{name:'inline-maplibre-worker',setup(builder){
     builder.onResolve({filter:/\?inline-worker$/},args=>({path:require.resolve(args.path.replace('?inline-worker','')),namespace:'inline-worker'}));
-    builder.onLoad({filter:/.*/,namespace:'inline-worker'},async args=>{const worker=await build({entryPoints:[args.path],bundle:true,minify:true,format:'iife',write:false,target:['chrome120','safari17'],metafile:true});for(const name of Object.keys(worker.metafile.inputs))bundledInputs.add(path.resolve(here,name));return {contents:worker.outputFiles[0].text,loader:'text'}});
+    builder.onLoad({filter:/.*/,namespace:'inline-worker'},async args=>{const worker=await build({absWorkingDir:here,entryPoints:[args.path],bundle:true,minify:true,format:'iife',write:false,target:['chrome120','safari17'],metafile:true});for(const name of Object.keys(worker.metafile.inputs))bundledInputs.add(path.resolve(here,name));return {contents:worker.outputFiles[0].text,loader:'text'}});
     builder.onLoad({filter:/earth-day\.jpg$/},async args=>({contents:stripJpegHeaderMetadata(await readFile(args.path)),loader:'dataurl'}));
     builder.onResolve({filter:/^three-globe\/example\/img\//},args=>({path:path.resolve(path.dirname(require.resolve('three-globe')),'..',args.path.replace('three-globe/',''))}));
   }}]});

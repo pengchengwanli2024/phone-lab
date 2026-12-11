@@ -5,6 +5,7 @@ outcome is unconfirmed is never handed to another worker implicitly.
 """
 import hashlib
 import json
+import os
 import re
 import secrets
 import shutil
@@ -17,7 +18,46 @@ LEASE_SECONDS = 45
 
 
 def definitions(schema, string):
-    return [('commerce_execution_hosts','读取受控宿主与模型快照；程序或worker存在不代表实际推理成功',schema())]
+    return [
+        (
+            'commerce_execution_hosts',
+            '读取受控宿主与模型快照；程序或worker存在不代表实际推理成功',
+            schema(),
+        ),
+        (
+            'commerce_execution_routing_get',
+            '读取智能选择主执行端的启停、顺序、可用性和配置版本；不派发任务',
+            schema(),
+        ),
+        (
+            'commerce_execution_routing_configure',
+            '保存智能选端启停与三个执行端的优先顺序；仅影响未来明确发送，不接管或重发未知请求',
+            schema(
+                {
+                    'enabled': {'type': 'boolean'},
+                    'priority': {
+                        'type': 'array',
+                        'items': {
+                            'type': 'string',
+                            'enum': list(HOSTS),
+                        },
+                        'minItems': 3,
+                        'maxItems': 3,
+                    },
+                    'expected_revision': string,
+                    'idempotency_key': string,
+                    'confirmed': {'type': 'boolean'},
+                },
+                [
+                    'enabled',
+                    'priority',
+                    'expected_revision',
+                    'idempotency_key',
+                    'confirmed',
+                ],
+            ),
+        ),
+    ]
 
 
 def digest(value):
@@ -39,6 +79,10 @@ class HostExecution:
                 request TEXT NOT NULL,status TEXT NOT NULL,worker TEXT,token_sha TEXT,expires REAL,
                 result TEXT,receipt TEXT,finish_sha TEXT,created REAL NOT NULL,updated REAL NOT NULL,
                 UNIQUE(run_id,phase))''')
+            db.execute(
+                'CREATE TABLE IF NOT EXISTS host_routing_requests('
+                'key TEXT PRIMARY KEY,sha256 TEXT NOT NULL,revision TEXT NOT NULL)'
+            )
 
     def _policy(self):
         path=self.service.state/'conversation-routing.json'
@@ -132,6 +176,119 @@ class HostExecution:
             hosts = self._routes(db)
         return {'hosts': hosts,
                 'unavailable_fallback': 'shared_workbench', 'automatic_model_substitution': False}
+
+    def routing_get(self):
+        policy = self._policy()
+        with self.core.db() as db:
+            routes = {route['host_id']: route for route in self._routes(db)}
+            project_registered = {
+                row[0] for row in db.execute('SELECT id FROM execution_hosts')
+            }
+        current = policy or {
+            'mode': 'auto',
+            'enabled': False,
+            'priority': list(HOSTS),
+        }
+        return {
+            'schema': 'commerce-host-routing-v1',
+            'mode': 'auto',
+            'enabled': current['enabled'],
+            'priority': current['priority'],
+            'revision': digest(current) if policy else '0',
+            'hosts': [
+                {
+                    'id': host,
+                    'name': {'dsh': 'Harness', 'hermes': 'Hermes', 'codex': 'Codex'}[host],
+                    'eligible': bool(routes.get(host) and self._eligible(routes[host])),
+                    'available': bool(routes.get(host, {}).get('available')),
+                    'project_registered': host in project_registered,
+                    'provider': routes.get(host, {}).get('provider'),
+                    'model': routes.get(host, {}).get('model'),
+                    'route_sha256': routes.get(host, {}).get('route_sha256'),
+                }
+                for host in HOSTS
+            ],
+            'selection': 'first_eligible_in_saved_priority_order',
+            'unknown_replay': 'blocked',
+            'external_execution_allowed': False,
+        }
+
+    def routing_configure(
+        self,
+        enabled,
+        priority,
+        expected_revision,
+        idempotency_key,
+        confirmed,
+    ):
+        if type(enabled) is not bool or confirmed is not True:
+            raise ValueError('host_routing_explicit_confirmation_required')
+        if (
+            type(priority) is not list
+            or len(priority) != 3
+            or set(priority) != set(HOSTS)
+            or any(type(host) is not str for host in priority)
+        ):
+            raise ValueError('host_routing_invalid_priority')
+        if not isinstance(expected_revision, str) or not re.fullmatch(
+            r'0|[a-f0-9]{64}', expected_revision
+        ):
+            raise ValueError('host_routing_invalid_revision')
+        if not bounded_name(idempotency_key, 160):
+            raise ValueError('host_routing_invalid_idempotency_key')
+        policy = {'mode': 'auto', 'enabled': enabled, 'priority': priority}
+        body = {
+            'enabled': enabled,
+            'priority': priority,
+            'expected_revision': expected_revision,
+        }
+        fingerprint = digest(body)
+        with self.core.atomic() as db:
+            old = db.execute(
+                'SELECT sha256,revision FROM host_routing_requests WHERE key=?',
+                (idempotency_key,),
+            ).fetchone()
+            if old:
+                if old[0] != fingerprint:
+                    raise ValueError('host_routing_idempotency_conflict')
+                return self.routing_get()
+            current = self._policy()
+            actual = digest(current) if current else '0'
+            if actual != expected_revision:
+                raise ValueError('host_routing_revision_conflict')
+            revision = digest(policy)
+            path = self.service.state / 'conversation-routing.json'
+            temporary = self.service.state / (
+                '.conversation-routing.' + secrets.token_hex(8) + '.tmp'
+            )
+            previous = path.read_bytes() if path.exists() else None
+            try:
+                temporary.write_text(
+                    json.dumps(policy, ensure_ascii=False, sort_keys=True),
+                    encoding='utf-8',
+                )
+                os.chmod(temporary, 0o600)
+                os.replace(temporary, path)
+                db.execute(
+                    'INSERT INTO host_routing_requests VALUES (?,?,?)',
+                    (idempotency_key, fingerprint, revision),
+                )
+            except Exception:
+                if temporary.exists():
+                    temporary.unlink()
+                if previous is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    rollback = self.service.state / (
+                        '.conversation-routing-restore.'
+                        + secrets.token_hex(8)
+                        + '.tmp'
+                    )
+                    rollback.write_bytes(previous)
+                    os.chmod(rollback, 0o600)
+                    os.replace(rollback, path)
+                raise
+        return self.routing_get()
 
     def _routes(self, db):
         hosts = {json.loads(raw)['host_id']: {**json.loads(raw), 'route_sha256': digest(json.loads(raw)),
@@ -374,7 +531,16 @@ class HostExecution:
                 if row[13] and json.loads(row[13])['session_id'] != receipt['session_id']:
                     raise ValueError('host_invalid_receipt')
                 import jsonschema
-                try: jsonschema.validate(result, request['output_schema'])
+                schema = request['output_schema']
+                # Some DSH dialogue answers omit only the outer decision key.
+                # Keep the incoming finish digest for retries and validate the entire
+                # answer, including references, against the pinned request schema.
+                if (row[6] == 'dsh' and row[3].startswith('dialogue_')
+                        and isinstance(result, dict) and result.get('phase') == 'answer'
+                        and 'decision' not in result and schema.get('required') == ['decision']
+                        and set(schema.get('properties', {})) == {'decision'}):
+                    result = {'decision': result}
+                try: jsonschema.validate(result, schema)
                 except jsonschema.ValidationError: raise ValueError('host_invalid_result') from None
             elif result is not None or receipt is not None:
                 raise ValueError('host_invalid_outcome')

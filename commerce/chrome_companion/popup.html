@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Phone-Lab 采证伴侣</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; width: 320px; margin: 12px; color: #111827; font-size: 13px; }
+    h1 { font-size: 15px; margin: 0 0 8px; }
+    label { display: block; margin: 8px 0 4px; color: #4b5563; font-size: 12px; }
+    input, button { width: 100%; box-sizing: border-box; padding: 8px; border-radius: 6px; font-size: 13px; }
+    input { border: 1px solid #d1d5db; }
+    button { margin-top: 10px; border: 0; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    pre { background: #f3f4f6; padding: 8px; border-radius: 6px; max-height: 140px; overflow: auto; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+    .note { color: #6b7280; font-size: 11px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Phone-Lab 本地采证伴侣</h1>
+  <label for="caseId">目标商品 Case ID（可选，留空仅写入暂存证据）</label>
+  <input id="caseId" placeholder="例如 case_..." />
+  <button id="captureBtn">采集当前页证据并写入本机</button>
+  <pre id="output">准备就绪：通过 Chrome Native Messaging 写入本机，浏览器不存密钥。</pre>
+  <p class="note">支持 1688、Ozon 前台、Amazon、Mercado Libre 及选品插件页。仅采集商品公开结构，不采集买家隐私。</p>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -92,6 +92,38 @@ class OrderSupportTests(unittest.TestCase):
         self.assertEqual(body['draft']['order_context']['context'], payload['context'])
         self.assertEqual(exported['sha256'], digest(body))
 
+    def test_prepare_finds_order_sources_before_applying_the_source_limit(self):
+        conversation, _ = self.source('conversation', 'matching-conversation')
+        facts, _ = self.source('support', 'matching-facts')
+        source = self.app.business.source(facts['id'])['document']
+        source['label'] = 'Updated synthetic order facts'
+        newer_facts = self.app.business.import_source(source, 'matching-facts-v2', facts['id'], facts['version'])
+
+        for i in range(500):
+            self.source('support', f'unrelated-{i}', order=f'SYN-UNRELATED-{i}')
+        self.source('conversation', 'other-mode', synthetic=False)
+        self.source('conversation', 'other-store', scope={
+            'platform': 'ozon', 'store_ref': 'other-synthetic-store', 'subject_ref': 'SYN-1',
+        })
+        self.source('conversation', 'other-platform', scope={
+            'platform': 'tiktok', 'store_ref': 'synthetic-store', 'subject_ref': 'SYN-1',
+        })
+        review = self.app.business.template('reviews')['document']
+        review['scope'] = source['scope']
+        self.app.business.import_source(review, 'unrelated-document-kind')
+
+        globally_visible = self.app.business.listing(True)['sources']
+        self.assertEqual(len(globally_visible), 500)
+        self.assertNotIn(conversation['id'], {item['id'] for item in globally_visible})
+
+        prepared = self.prepare()
+        self.assertEqual([(item['kind'], item['id'], item['version'], item['sha256']) for item in prepared['sources']], [
+            ('facts', facts['id'], newer_facts['version'], newer_facts['sha256']),
+            ('conversation', conversation['id'], conversation['version'], conversation['sha256']),
+        ])
+        board = self.app.invoke('commerce_business_list', {'synthetic': True, 'order_source_scope': source['scope']}, 'test')
+        self.assertEqual(board['sources'], prepared['sources'])
+
     def test_scope_market_mode_versions_and_expiry_are_rejected_before_save(self):
         payload = self.payload()
         for mutation in ['scope', 'market', 'mode', 'order']:

@@ -50,6 +50,10 @@
 
 ## 接入约定和验证
 
+公开研究的规划短语在提供方 JSON schema 中限制为最多 120 字符，澄清问题最多一项、每项最多 400 字符。格式正确不保证模型理解准确，查询必须仍符合原产品方向。
+
+原任务若在规划阶段因 `market_research_invalid_plan`、`market_research_invalid_model_output` 或 `market_research_search_phrase_required` 明确失败，且尚无采集、候选、分析和有效计划，可在原 `commerce_market_research_resume` 参数中显式填写 `query_ru`。保留 `task_id/expected_revision/idempotency_key`；例如明确研究笔袋的原任务可使用 `школьный пенал`。该方式保留原失败与原问题，以固定短语接续同一任务，跳过失败的模型规划。短语须含俄文字母、无控制字符或网址；它只传给已固定域名的公开检索器，不是网络地址或商品事实。UNKNOWN、有采集的任务与已有有效计划不能用此参数覆盖。排队、完成采集、保存候选分别核对，来源超时仍可能发生。
+
 已结束的公开研究可显式调用 `commerce_market_research_supplement(task_id, expected_revision, source_refs, idempotency_key)`，其中每个引用为 `{id, version, sha256}`，引用 1–12 份已保存、未过期且为当前版本的真实 `commerce_business_import` 事实资料。资料范围必须为 `platform: ozon`、`store_ref: null`、`subject_ref: 原 task_id`。活动、未知或已取消的研究不能通过补证重放；修订冲突与幂等冲突会拒绝排队。
 
 补证事实资料的 `records` 包含 `acquisition: remote_indexed_snapshot`、`local_live_capture: false`、`review_status: operator_import_unverified` 和 `source_notes`。笔记包含 `url`、`crawl_age_reported` 以及 `kind`（`product_snapshot`、`review_snapshot` 或 `official_seller_guidance`）；URL 必须等于资料 `origin_ref`，仅接受 Ozon 官方产品／评论及卖家公开指导页。产品笔记在 `facts.product` 记录来源产品名；可选 `snapshot_price_rub_other_banks` 仅代表历史快照的一般展示价，缺失时保持未知，银行优惠价不能代填。其它来源观察、变体冲突和限制保留在笔记中，不作为指令。

@@ -2,6 +2,7 @@
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json,sys,tempfile,threading,time,unittest
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from service import Commerce
 
@@ -133,5 +134,49 @@ class ModelProviders(unittest.TestCase):
         self.save(id=p['id'],expected_revision=p['revision'],model='other-model')
         with self.app.core.db()as db:
             with self.assertRaisesRegex(ValueError,'copilot_model_changed'):self.app.models.snapshot(db,thread_id=self.thread['id'],expected_sha256=current)
+
+    def test_runtime_status_separates_configuration_probe_real_inference_and_secrets(self):
+        profile=self.save()
+        status=self.app.invoke('commerce_model_runtime_status',{'model_id':profile['id']},'test')
+        item=status['profiles'][0]
+        self.assertEqual(item['readiness'],'disabled')
+        self.assertEqual(item['runs']['total'],0)
+        self.assertFalse(status['system']['credential_values_exposed'])
+        self.assertNotIn('SECRET_MODEL_TEST',json.dumps(status))
+        profile=self.app.models.test(profile['id'],profile['revision'])
+        item=self.app.invoke('commerce_model_runtime_status',{'model_id':profile['id']},'test')['profiles'][0]
+        self.assertEqual(item['readiness'],'disabled')
+        profile=self.app.models.set_enabled(profile['id'],True,profile['revision'])
+        item=self.app.invoke('commerce_model_runtime_status',{'model_id':profile['id']},'test')['profiles'][0]
+        self.assertEqual(item['readiness'],'probe_passed_not_inferenced')
+        self.select(profile);sent=self.send('runtime-status-real')
+        self.app.agent_runtime.run_once()
+        item=self.app.invoke('commerce_model_runtime_status',{'model_id':profile['id']},'test')['profiles'][0]
+        self.assertEqual(item['readiness'],'verified_for_current_profile_revision')
+        self.assertEqual(item['runs']['current_completed'],1)
+        self.assertFalse(item['runs']['current_revision']<1)
+        self.assertEqual(status['system']['resource_evidence'],'local_worker_receipts_not_hardware_profiling')
+
+    def test_runtime_status_is_current_revision_specific_and_reports_limit_cancel_unknown(self):
+        profile=self.ready();self.select(profile);sent=self.send('runtime-unique');self.app.agent_runtime.run_once()
+        updated=self.save(id=profile['id'],expected_revision=profile['revision'],model='synthetic-next')
+        item=self.app.invoke('commerce_model_runtime_status',{'model_id':profile['id']},'test')['profiles'][0]
+        self.assertEqual(item['readiness'],'probe_stale')
+        self.assertEqual(item['runs']['current_completed'],0)
+        self.assertEqual(item['runs']['completed'],1)
+        self.app.models.test(updated['id'],updated['revision']);updated=self.app.models.set_enabled(updated['id'],True,updated['revision'])
+        self.select(updated,self.app.copilot.get(self.thread['id'])['model_selection']['revision'])
+        failed=self.send('runtime-failed');Endpoint.mode='bad_json';self.app.agent_runtime.run_once()
+        Endpoint.mode='ok';unknown=self.send('runtime-unknown')
+        with patch('agent_runtime.model.invoke',side_effect=ValueError('agent_provider_outcome_unknown')):
+            self.app.agent_runtime.run_once()
+        cancelled=self.send('runtime-cancelled')
+        self.app.agent_runtime.cancel(cancelled['latest_run']['id'])
+        item=self.app.invoke('commerce_model_runtime_status',{'model_id':updated['id']},'test')['profiles'][0]
+        self.assertEqual(item['runs']['current_failed'],1)
+        self.assertEqual(item['runs']['current_unknown'],1)
+        self.assertEqual(item['runs']['current_cancelled'],1)
+        self.assertIn('invalid_model_output',item['runs']['error_categories'])
+        self.assertIn('provider_outcome_unknown',item['runs']['error_categories'])
 
 if __name__=='__main__':unittest.main()

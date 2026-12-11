@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 import json
 
 from research import canonical, digest
+from product_evidence import selection_status
+from supply_quotes import comparable_supplier_names
 from video_eligibility import automatic_video_policy
 
 READ_ONLY = {'commerce_operating_pipeline_get', 'commerce_operating_pipeline_template'}
@@ -44,6 +46,7 @@ def execution_status(release):
     if reading == 'running': return 'reading'
     if reading == 'failed': return 'read_failed'
     if submission in ('queued', 'running', 'failed', 'cancelled', 'failed_before_dispatch'): return submission
+    if submission == 'failed_rejected': return 'failed'
     return None
 
 
@@ -160,6 +163,8 @@ class OperatingPipeline:
         with self.service.core.atomic(reuse=True):
             view = self.service.product_workspace.get(case_id)
             listing = self.service.listings.get(**target)
+            dossier = (self.service.product_evidence.get(case_id)
+                       if view['case']['scope'].get('inventory_type') == 'candidate' else None)
             release = self.service.listing_releases.summary(target, listing)
             unresolved, history_complete = self._unresolved(target, listing)
         gates = {s['id']: s for s in view['stages']}
@@ -176,13 +181,34 @@ class OperatingPipeline:
         def action(ident, tool, args, missing=(), effect='read'):
             by_id[ident]['next_actions'].append(self._action(tool, args, missing, effect))
         def need(ident, *items): by_id[ident]['missing'].extend(items)
+        if dossier:
+            research = by_id['research']
+            selection = selection_status(dossier)
+            research['selection_review'] = selection
+            if not (selection['current'] and selection['decision'] == 'trial' and selection['trial_prerequisites_met']):
+                if research['acceptance_status'] == 'prepared':
+                    research['acceptance_status'] = 'needs_evidence'
+                need('research', '候选商品尚无符合当前资料与试销条件的试销决定', *dossier['readiness']['gaps'])
+                action('research', 'commerce_product_evidence_get', {'case_id': case_id})
         action('research', 'commerce_organization_brief', {'case_id': case_id, 'stage_id': 'S1'})
         action('sourcing', 'commerce_workspace_quotes', {'case_id': case_id})
         action('sourcing', 'commerce_workspace_quote_compare', {'case_id': case_id}, ('quantity',))
+        decision=view.get('supply_decision')
+        if source_matches and decision:
+            # An archived batch is evidence for repeating the same comparison.
+            # A new batch still needs its own explicit demand above.
+            basis={key:decision[key] for key in ('quantity','order_units','currency','goods_subtotal',
+                   'quote_id','comparison_sha256','excluded_costs')}
+            by_id['sourcing']['historical_batch']=basis
+            by_id['economics']['historical_batch']=basis
+            action('sourcing','commerce_workspace_quote_compare',{'case_id':case_id,'quantity':decision['quantity']})
+            by_id['sourcing']['next_actions'][-1]['label']='按上次选用的需求量重新比较当前报价'
         quotes = view['supply_quotes']['items']
-        if len([q for q in quotes if q['status'] == 'READY_FOR_SELECTION']) < 2:
+        trial_comparison = (dossier or {}).get('trial_quote_comparison') if source_matches else None
+        supplier_count = trial_comparison['supplier_count'] if trial_comparison else len(comparable_supplier_names(quotes))
+        if supplier_count < 2:
             by_id['sourcing']['acceptance_status'] = 'needs_evidence'
-            need('sourcing', '至少两份完整有效报价供比较；报价完整不证明供应商或实物已经核验')
+            need('sourcing', '至少两家不同供应商提供完整有效报价供比较；名称差异仍需核对供应商身份与实物')
         cost = view['forms']['cost']
         economics = view['artifacts']['economics']
         if cost['payload'] and (cost['stale'] or not economics or cost['payload'].get('input') != economics['payload']):

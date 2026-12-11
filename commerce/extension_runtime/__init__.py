@@ -78,14 +78,7 @@ class ExtensionRuntime:
 
     def save(self,definition,expected_version=None,provenance=None):
         doc=globals()['definition'](definition);ident=doc.get('id') or 'ext_'+uuid.uuid4().hex[:20];doc['id']=ident
-        provenance=provenance or {'source':'local_editor','label':'User definition'}
-        object_keys(provenance,('source',),('label','url','sha256'))
-        for value in provenance.values():text(value,1000)
-        no_secrets(provenance)
-        if provenance.get('url'):
-            from urllib.parse import urlsplit
-            p=urlsplit(provenance['url'])
-            if p.scheme not in ('https','http') or p.username or p.password or p.query or p.fragment:raise ValueError('extension_invalid_provenance')
+        provenance=self._provenance(provenance)
         with self.core.atomic(reuse=True) as db:
             old=db.execute('SELECT current_version FROM extension_registry WHERE id=?',(ident,)).fetchone()
             if old and expected_version!=old[0] or not old and expected_version is not None:raise ValueError('extension_version_conflict')
@@ -96,6 +89,78 @@ class ExtensionRuntime:
             db.execute('INSERT INTO extension_registry VALUES(?,?,0) ON CONFLICT(id) DO UPDATE SET current_version=excluded.current_version,enabled=0',(ident,version))
             self._revoke(db,ident)
             return redact(self._entry(db,ident))
+
+    def _provenance(self,provenance=None):
+        provenance=provenance or {'source':'local_editor','label':'User definition'}
+        object_keys(provenance,('source',),('label','url','sha256','license','license_url','license_sha256'))
+        for value in provenance.values():text(value,2000)
+        no_secrets(provenance)
+        from urllib.parse import urlsplit
+        for field in ('url','license_url'):
+            if provenance.get(field):
+                p=urlsplit(provenance[field])
+                if p.scheme not in ('https','http') or p.username or p.password or p.query or p.fragment:raise ValueError('extension_invalid_provenance')
+        if provenance.get('license_sha256') and not __import__('re').fullmatch(r'[a-f0-9]{64}',provenance['license_sha256']):
+            raise ValueError('extension_invalid_provenance')
+        return provenance
+
+    def package_preview(self,document,provenance):
+        try:value=json.loads(document)
+        except (ValueError,TypeError):raise ValueError('extension_invalid_import_json') from None
+        doc=globals()['definition'](value);provenance=self._provenance(provenance)
+        pins={};missing=[];disabled=[];cycles=[];builtins=[];endpoints=[];models=[];visiting=set()
+        def scan(current):
+            ident=current.get('id')
+            if ident in visiting:
+                cycles.append(ident);return
+            visiting.add(ident)
+            spec=current['spec']
+            if current['kind'] in ('skill','workflow'):
+                for step in spec['steps']:
+                    use=step['uses']
+                    if 'builtin' in use:builtins.append(use['builtin'])
+                    elif 'extension_id' in use:
+                        dep_id=use['extension_id'];want=use.get('version')
+                        with self.core.db() as db:
+                            try:entry=self._entry(db,dep_id,want)
+                            except ValueError:
+                                missing.append({'id':dep_id,'version':want,'reason':'missing_or_version_unavailable'});continue
+                        pins[dep_id]=entry['version']
+                        if not entry['enabled']:disabled.append({'id':dep_id,'version':entry['version']})
+                        scan(entry['definition'])
+            elif current['kind']=='plugin':
+                if spec['transport']=='builtin':builtins.append(spec['tool'])
+                else:endpoints.append({'transport':spec['transport'],'method':spec.get('method','POST'),'endpoint':spec.get('endpoint')})
+            else:
+                models.append(spec.get('model_id','project-default'))
+                for dep_id in spec['tools']:
+                    with self.core.db() as db:
+                        try:entry=self._entry(db,dep_id)
+                        except ValueError:
+                            missing.append({'id':dep_id,'version':None,'reason':'missing'});continue
+                    pins[dep_id]=entry['version']
+                    if not entry['enabled']:disabled.append({'id':dep_id,'version':entry['version']})
+                    scan(entry['definition'])
+            visiting.discard(ident)
+        scan(doc)
+        external=doc['kind']=='plugin' and doc['spec']['effect']=='external_write' or any(name in PROTECTED_BUILTINS for name in builtins)
+        license_value=provenance.get('license') or 'unknown'
+        warnings=[]
+        if missing:warnings.append('missing_dependencies')
+        if disabled:warnings.append('disabled_dependencies')
+        if cycles:warnings.append('dependency_cycle')
+        if external:warnings.append('external_write_requires_per_run_approval')
+        if models:warnings.append('model_route_required')
+        warnings.append('license_unreviewed')
+        package={'schema':'commerce-extension-package-preview-v1','definition':doc,'provenance':provenance,
+                 'dependency_pins':pins,'missing_dependencies':missing,'disabled_dependencies':disabled,
+                 'dependency_cycles':sorted(set(cycles)),'builtins':sorted(set(builtins)),'endpoints':endpoints,
+                 'model_routes':models,'effects':sorted({'external_write'} if external else {'read'}),
+                 'license':{'status':'declared_unreviewed' if license_value!='unknown' else 'unknown','id':license_value,
+                            'url':provenance.get('license_url'),'sha256':provenance.get('license_sha256')},
+                 'warnings':warnings,'can_import':not missing and not cycles,'arbitrary_code_supported':False,
+                 'imported_enabled':False,'test_required_after_import':True}
+        return {**package,'package_sha256':sha({k:v for k,v in package.items() if k!='package_sha256'})}
 
     def _revoke(self,db,ident):
         for rid,raw in db.execute("SELECT id,document FROM extension_runs WHERE status IN ('queued','running','awaiting_approval','interrupted')"):
@@ -746,7 +811,11 @@ class ExtensionRuntime:
         if name=='commerce_extension_capabilities':return self.capabilities()
         if op=='assist':return self.assist(**args)
         if op=='save':return self.save(**args)
+        if op=='package_preview':return self.package_preview(**args)
         if op=='import':
+            preview=self.package_preview(args['document'],args['provenance'])
+            if not preview['can_import']:raise ValueError('extension_package_not_importable')
+            if preview['package_sha256']!=args['expected_package_sha256']:raise ValueError('extension_package_preview_changed')
             try:doc=json.loads(args['document'])
             except (ValueError,TypeError):raise ValueError('extension_invalid_import_json') from None
             return self.save(doc,args.get('expected_version'),args['provenance'])

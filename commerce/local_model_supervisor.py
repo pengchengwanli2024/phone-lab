@@ -24,6 +24,9 @@ from urllib.error import HTTPError
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):return None
 
+WATCH_INTERVAL_SECONDS = 30
+WATCH_ERROR_INTERVAL_SECONDS = 300
+
 
 def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
@@ -234,17 +237,33 @@ class LocalModelSupervisor:
             return self.result('unknown', config)
 
 
+def watch(supervisor, sleep=time.sleep, emit=print):
+    last = None
+    while True:
+        try:
+            result = supervisor.ensure()
+            delay = WATCH_INTERVAL_SECONDS
+        except Exception:
+            result = {'status': 'configuration_or_supervision_error', 'started_confirmed': False}
+            delay = WATCH_ERROR_INTERVAL_SECONDS
+        current = encoded(result)
+        if current != last:
+            emit(current)
+            last = current
+        sleep(delay)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True)
     parser.add_argument('command', nargs='?', choices=('status', 'ensure', 'watch'), default='status')
     args = parser.parse_args();supervisor = LocalModelSupervisor(args.config)
     try:
-        while True:
+        if args.command == 'watch':
+            watch(supervisor, emit=lambda value: print(value, flush=True))
+        else:
             result = supervisor.status() if args.command == 'status' else supervisor.ensure()
             print(json.dumps(result), flush=True)
-            if args.command != 'watch' or result['status'] == 'disabled':return
-            time.sleep(30)
     except KeyboardInterrupt:return
     except Exception:
         print(json.dumps({'status': 'configuration_or_supervision_error', 'started_confirmed': False}))

@@ -25,6 +25,7 @@
 # Overridable: IOS_UDID (target hardware UDID), IOS_XCODE (Xcode.app path),
 #              PYM_PORT (pymobiledevice3 binary).
 set -u
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 MACOS_STYLE=0
 ALL=0
@@ -36,9 +37,10 @@ for arg in "$@"; do
   esac
 done
 
-# Target device (iPhone 15 Pro Max, USB product name "iPhone").
-TARGET_UDID="${IOS_UDID:?Set IOS_UDID to the target hardware UDID}"
-TARGET_UDID_DASHED="$(printf '%s' "$TARGET_UDID" | sed -E 's/^(.{8})(.*)$/\1-\2/')"
+# Target device: IOS_UDID when explicitly set, otherwise one connected physical iPhone.
+TARGET_UDID="${IOS_UDID:-$(python3 "$SELF_DIR/device_udid.py")}" || exit 1
+TARGET_UDID_COMPACT="$(printf '%s' "$TARGET_UDID" | tr -d '-')"
+TARGET_UDID_DASHED="$(printf '%s' "$TARGET_UDID_COMPACT" | sed -E 's/^(.{8})(.*)$/\1-\2/')"
 XCODE_APP="${IOS_XCODE:-/Applications/Xcode.app}"
 XCODE_DEV="$XCODE_APP/Contents/Developer"
 WDA_SRC="$HOME/Library/Caches/dsh-ios/wda/src"
@@ -91,7 +93,7 @@ skip() {
 note() { printf '       %s\n' "$1"; }
 
 printf 'iOS real-device healthcheck — %s\n' "$(date '+%Y-%m-%d %H:%M:%S %z')"
-printf 'target UDID: %s (devicectl form %s)\n' "$TARGET_UDID" "$TARGET_UDID_DASHED"
+printf 'target UDID: …%s (identifier masked)\n' "${TARGET_UDID_COMPACT: -4}"
 printf 'Xcode app:   %s\n\n' "$XCODE_APP"
 
 # ── 1. Xcode installed ──────────────────────────────────────────────────────
@@ -189,6 +191,7 @@ set_device_fields() {
   D_OS="$(printf '%s' "$1" | cut -f6)"
   D_TUNNEL="$(printf '%s' "$1" | cut -f8)"
   D_STATE="$(printf '%s' "$1" | cut -f9)"
+  D_UDID_MASK="…${D_UDID: -4}"
 }
 
 DEV_JSON="$TMPDIR_HC/devices.json"
@@ -222,7 +225,7 @@ if [ "$DEV_RC" -ne 0 ] || [ ! -s "$DEV_JSON" ]; then
   if [ -n "$DEV_INFO" ]; then
     set_device_fields "$DEV_INFO"
     fail "xcrun devicectl list devices failed (exit $DEV_RC) — this IS what the ios_* tools run" \
-      "$ERRTXT; direct binary bypass reported: $D_NAME ($D_UDID) pairing=$D_PAIR transport=$D_TRANS devMode=$D_DEVMODE iOS=$D_OS" \
+      "$ERRTXT; direct binary bypass reported: $D_NAME ($D_UDID_MASK) pairing=$D_PAIR transport=$D_TRANS devMode=$D_DEVMODE iOS=$D_OS" \
       "$FIX"
   else
     fail "xcrun devicectl list devices failed (exit $DEV_RC)" "$ERRTXT" "$FIX"
@@ -231,9 +234,9 @@ else
   DEV_INFO="$(dev_record "$DEV_JSON")"
   if [ -n "$DEV_INFO" ]; then
     set_device_fields "$DEV_INFO"
-    pass "devicectl sees the phone: $D_NAME ($D_UDID) iOS $D_OS transport=$D_TRANS pairing=$D_PAIR devMode=$D_DEVMODE"
+    pass "devicectl sees the phone: $D_NAME ($D_UDID_MASK) iOS $D_OS transport=$D_TRANS pairing=$D_PAIR devMode=$D_DEVMODE"
   else
-    fail "devicectl does not list the target phone $TARGET_UDID_DASHED" \
+    fail "devicectl does not list the target phone …${TARGET_UDID_COMPACT: -4}" \
       "devices seen: $(python3 - "$DEV_JSON" <<'PY' 2>/dev/null || echo '<unparsable>'
 import json, sys
 try:
@@ -243,7 +246,8 @@ except Exception:
 rows = []
 for d in doc.get("result", {}).get("devices", []):
     hw = d.get("hardwareProperties", {}) or {}
-    rows.append("%s/%s" % (d.get("deviceProperties", {}).get("name"), hw.get("udid")))
+    udid = str(hw.get("udid") or "")
+    rows.append("%s/…%s" % (d.get("deviceProperties", {}).get("name"), udid[-4:]))
 print(", ".join(rows) or "<none>")
 PY
 )" \
@@ -302,8 +306,8 @@ if "$PYM" usbmux list >"$TMPDIR_HC/usbmux.json" 2>"$TMPDIR_HC/usbmux.err"; then
      || grep -qi "$(printf '%s' "$TARGET_UDID" | tr 'A-F' 'a-f')" "$TMPDIR_HC/usbmux.json"; then
     pass "pymobiledevice3 usbmux sees the phone at USB level (no trust needed)"
   else
-    fail "pymobiledevice3 usbmux list runs but does not contain $TARGET_UDID_DASHED" \
-      "usbmux output: $(tr '\n' ' ' <"$TMPDIR_HC/usbmux.json" | cut -c1-300)" \
+    fail "pymobiledevice3 usbmux list runs but does not contain the target device" \
+      "usbmux output did not match the selected identifier; raw output is redacted" \
       "reconnect the USB cable / try another USB-C data cable"
   fi
 else
@@ -325,14 +329,14 @@ if [ "$IDENT_COUNT" -ge 1 ]; then
     CERT_OU="$(security find-certificate -c "$CN" -p ~/Library/Keychains/login.keychain-db 2>/dev/null \
       | openssl x509 -noout -subject 2>/dev/null | sed -nE 's/.*OU=([0-9A-Z]{10}).*/\1/p')"
   fi
-  pass "Apple Development signing identity present (${IDENT_COUNT}); team-in-name=${TEAM:-<none>}; cert-OU=${CERT_OU:-<unknown>}"
-  note "identity: $IDENT_LINE"
+  pass "Apple Development signing identity present (${IDENT_COUNT}); account and team values redacted"
+  note "identity: <Apple Development identity present in the login keychain>"
   if [ -n "$CERT_OU" ] && [ -n "$TEAM" ] && [ "$CERT_OU" != "$TEAM" ]; then
-    note "WARNING: the plugin derives the team from the name parentheses ($TEAM) but the provisioning team is the cert OU ($CERT_OU) — the plugin's build fails with: No Account for Team $TEAM. Set DSHPLUGIN_IOS_TEAM_ID=$CERT_OU (and DSHPLUGIN_IOS_WDA_BUNDLE_ID=<unique>) in the DSH Host environment."
+    note "WARNING: the identity name team and certificate provisioning team differ. Set the DSH iOS team/bundle environment from your private Xcode account instead of relying on automatic derivation."
   fi
 else
   fail "no Apple Development signing identity in the login keychain" \
-    "$(grep -v '^ *$' "$IDENT_OUT" | tr '\n' ' ' | cut -c1-300)" \
+    "identity output is redacted" \
     "HUMAN: Xcode -> Settings (Cmd-,) -> Accounts -> + -> Apple ID -> sign in, then Manage Certificates -> + -> Apple Development (a free Apple ID is enough)"
 fi
 
@@ -364,7 +368,7 @@ if [ -n "$IPROXY_PATH" ]; then
 $(readlink "$IPROXY_PATH" 2>/dev/null)
 EOF
   then
-    IPROXY_NOTE=" (pymobiledevice3 shim -> $(readlink "$IPROXY_PATH" 2>/dev/null || echo "$IPROXY_PATH"))"
+    IPROXY_NOTE=" (pymobiledevice3-compatible shim)"
   fi
 fi
 # The plugin builds the scheme `WebDriverAgentRunner` from that project
@@ -394,12 +398,12 @@ if [ "$TOOLING_OK" -eq 1 ]; then
 else
   fail "WDA tooling incomplete (ios_real_start_wda would fail 'unavailable')" \
     "$TOOLING_DETAIL$IPROXY_NOTE$TOOLING_NOTE" \
-    "put a complete WebDriverAgent checkout at $WDA_SRC with the WebDriverAgentRunner scheme (plugin never clones it) AND install iproxy (libimobiledevice, e.g. brew install libimobiledevice)"
+    "put a complete WebDriverAgent checkout in the configured cache with the WebDriverAgentRunner scheme (run stage-prereqs.sh) AND install iproxy"
 fi
 
 # ── 10. WDA answering on the host control port ──────────────────────────────
 WDA_STATUS="$TMPDIR_HC/wda-status.json"
-if curl -fsS -m 4 "http://127.0.0.1:${WDA_CONTROL_PORT}/status" -o "$WDA_STATUS" 2>"$TMPDIR_HC/curl.err"; then
+if curl --noproxy '*' -fsS -m 4 "http://127.0.0.1:${WDA_CONTROL_PORT}/status" -o "$WDA_STATUS" 2>"$TMPDIR_HC/curl.err"; then
   if grep -q '"state"' "$WDA_STATUS" 2>/dev/null; then
     pass "WebDriverAgent answers on 127.0.0.1:${WDA_CONTROL_PORT}/status"
     note "$(cut -c1-200 "$WDA_STATUS")"
@@ -410,7 +414,7 @@ if curl -fsS -m 4 "http://127.0.0.1:${WDA_CONTROL_PORT}/status" -o "$WDA_STATUS"
 else
   fail "WebDriverAgent is not answering on 127.0.0.1:${WDA_CONTROL_PORT}" \
     "curl: $(tr '\n' ' ' <"$TMPDIR_HC/curl.err" | cut -c1-200)" \
-    "in the DSH conversation run the tool: ios_real_start_wda(udid=\"${D_UDID:-$TARGET_UDID_DASHED}\")"
+    "in the DSH conversation select the connected iPhone and run ios_real_start_wda"
 fi
 
 printf '\n'

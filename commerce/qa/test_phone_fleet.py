@@ -40,11 +40,11 @@ class FakeBridge:
 
 class FleetUnit(unittest.TestCase):
     def test_device_ids_are_stable_and_hashed(self):
-        first = _device_id('a', 'synthetic-serial-01')
-        self.assertEqual(first, _device_id('a', 'synthetic-serial-01'))
+        first = _device_id('a', 'android-serial-synthetic')
+        self.assertEqual(first, _device_id('a', 'android-serial-synthetic'))
         self.assertNotEqual(first, _device_id('a', 'other'))
         self.assertTrue(first.startswith('a'))
-        self.assertNotIn('synthetic-serial-01', first)
+        self.assertNotIn('android-serial-synthetic', first)
 
     def test_labels_disambiguate_duplicates(self):
         fleet = PhoneFleet()
@@ -73,6 +73,27 @@ class FleetUnit(unittest.TestCase):
             self.assertTrue(fleet.status()['devices'][0]['controlling'])
             fleet.control({'id': first, 'action': 'end'})
         fleet.stop()
+
+    def test_ios_start_failure_is_not_reported_as_controllable(self):
+        fleet = PhoneFleet()
+        fleet._android_devices = lambda: []
+        fleet._ios_devices = lambda: [('synthetic-ios', 'iPhone', 'synthetic-identifier')]
+        with patch('phone_fleet.XCTESTRUN', Path('/bin/sh')), patch('phone_fleet.wda_ready', return_value=False):
+            try:
+                before = next(row for row in fleet.status()['devices'] if row['kind'] == 'ios')
+                self.assertTrue(before['controllable'])
+                self.assertIn(before['control_reason'], ('wda_start_required', ''))
+                with patch.object(fleet._wda, 'ensure', side_effect=ValueError('synthetic_wda_unavailable')):
+                    with self.assertRaisesRegex(ValueError, 'phone_control_unavailable'):
+                        fleet.control({'id': before['id'], 'action': 'start'})
+                after = next(row for row in fleet.status()['devices'] if row['kind'] == 'ios')
+                self.assertFalse(after['controllable'])
+                self.assertFalse(after['control_ready'])
+                self.assertEqual(after['error'], 'phone_control_unavailable')
+                self.assertEqual(after['control_reason'], 'wda_start_failed')
+                self.assertFalse(after['controlling'])
+            finally:
+                fleet.stop()
 
 
 if __name__ == '__main__':

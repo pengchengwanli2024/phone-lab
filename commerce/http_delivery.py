@@ -3,6 +3,8 @@ from functools import lru_cache
 import gzip
 import math
 
+WORKBENCH_GZIP_LEVEL = 8
+
 
 def accepts_gzip(value):
     weights = {}
@@ -23,13 +25,13 @@ def accepts_gzip(value):
 
 
 @lru_cache(maxsize=4)
-def _gzip_html(content):
-    return gzip.compress(content, compresslevel=6, mtime=0)
+def _gzip_html(content, compresslevel):
+    return gzip.compress(content, compresslevel=compresslevel, mtime=0)
 
 
-def encode_html(content, accept_encoding):
+def encode_html(content, accept_encoding, *, compresslevel=6):
     if len(content) >= 1024 and accepts_gzip(accept_encoding):
-        encoded = _gzip_html(content)
+        encoded = _gzip_html(content, compresslevel)
         if len(encoded) < len(content):
             return encoded, {'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'}
     return content, {'Vary': 'Accept-Encoding'}

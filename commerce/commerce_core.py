@@ -1,21 +1,85 @@
 """Durable, shared offline task core. No marketplace side effects."""
+from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
+import atexit
 import json
+import os
 import sqlite3
-import uuid
 import threading
+import uuid
 
 PLATFORMS = ('ozon','tiktok','amazon','mercado','temu')
+_THREAD_POOL = threading.local()
+_ALL_POOLED = set()
+_POOL_LOCK = threading.Lock()
+_MAX_CACHED_PER_THREAD = 8
+
+
+def _close_quietly(conn):
+    try:
+        conn.close()
+    except sqlite3.Error:
+        pass
+    with _POOL_LOCK:
+        _ALL_POOLED.discard(conn)
+
+
+@atexit.register
+def _close_all_pooled():
+    with _POOL_LOCK:
+        conns = list(_ALL_POOLED)
+        _ALL_POOLED.clear()
+    for conn in conns:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+
+
+def _thread_cache():
+    cache = getattr(_THREAD_POOL, 'conns', None)
+    if cache is None:
+        cache = OrderedDict()
+        _THREAD_POOL.conns = cache
+    return cache
+
+
+def _open_connection(path):
+    conn = sqlite3.connect(path, timeout=20)
+    conn.execute('PRAGMA busy_timeout=5000')
+    if path != ':memory:':
+        conn.execute('PRAGMA synchronous=NORMAL')
+    return conn
+
+
+def _file_identity(path):
+    try:
+        st = os.stat(path)
+        return (st.st_dev, st.st_ino)
+    except OSError:
+        return None
 
 
 class Core:
     def __init__(self,db_path):
         self.path=str(db_path)
+        self._initialized=False
         self._transaction=threading.local()
         Path(self.path).parent.mkdir(parents=True,exist_ok=True)
         with self.db() as c:
+            if self.path != ':memory:':
+                c.execute('PRAGMA journal_mode=WAL')
+                c.execute('PRAGMA synchronous=NORMAL')
             c.execute('CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, idempotency_key TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL)')
+        self._initialized=True
+
+    def close(self):
+        """Close this thread's cached SQLite connection for self.path if idle."""
+        cache = _thread_cache()
+        entry = cache.pop(self.path, None)
+        if entry is not None and not entry['in_use']:
+            _close_quietly(entry['conn'])
 
     @contextmanager
     def db(self):
@@ -23,10 +87,57 @@ class Core:
         if bound is not None:
             yield bound
             return
-        connection=sqlite3.connect(self.path,timeout=20)
+        if self.path == ':memory:':
+            connection = _open_connection(self.path)
+            try:
+                with connection: yield connection
+            finally: connection.close()
+            return
+        cache = _thread_cache()
+        ident = _file_identity(self.path)
+        entry = cache.get(self.path)
+        if entry is not None and (entry['in_use'] or entry['ident'] != ident or ident is None):
+            if not entry['in_use']:
+                cache.pop(self.path, None)
+                _close_quietly(entry['conn'])
+                entry = None
+            else:
+                # Nested db() outside atomic(): fall back to an isolated transient connection.
+                connection = _open_connection(self.path)
+                try:
+                    with connection: yield connection
+                finally: connection.close()
+                return
+        if entry is None:
+            if self._initialized and ident is None:
+                raise sqlite3.OperationalError('database_file_removed')
+            conn = _open_connection(self.path)
+            ident = _file_identity(self.path)
+            with _POOL_LOCK:
+                _ALL_POOLED.add(conn)
+            entry = {'conn': conn, 'ident': ident, 'in_use': False}
+            cache[self.path] = entry
+            while len(cache) > _MAX_CACHED_PER_THREAD:
+                evict_key = next((k for k, v in cache.items() if k != self.path and not v['in_use']), None)
+                if evict_key is None:
+                    break
+                evicted = cache.pop(evict_key)
+                _close_quietly(evicted['conn'])
+        else:
+            cache.move_to_end(self.path)
+        entry['in_use'] = True
         try:
-            with connection: yield connection
-        finally: connection.close()
+            with entry['conn']:
+                yield entry['conn']
+        except sqlite3.Error:
+            # Discard connection on SQLite error so a broken handle is never reused.
+            cache.pop(self.path, None)
+            _close_quietly(entry['conn'])
+            raise
+        finally:
+            entry['in_use'] = False
+            if entry['ident'] is None:
+                entry['ident'] = _file_identity(self.path)
 
     @contextmanager
     def atomic(self, *, reuse=False):

@@ -23,7 +23,7 @@ export function OperatingHealthPanel({active=true,navigate}:{active?:boolean;nav
   }
   if(!active)return null;
   const overall=data?healthStatus(data.status):null;
-  return <Panel title="运行健康" action={<div className="r-actions">{overall?<Badge tone={overall.tone}>{overall.label}</Badge>:null}<Button onClick={()=>void load()} disabled={loading}>刷新</Button></div>}>
+  return <Panel title="运行健康" action={<div className="r-actions">{overall?<Badge tone={overall.tone}>{overall.label}</Badge>:null}{navigate?<Button onClick={()=>navigate('acceptance')}>查看验收索引</Button>:null}<Button onClick={()=>void load()} disabled={loading}>刷新</Button></div>}>
     <ErrorNotice>{error}</ErrorNotice>
     {!data?<Empty>{loading?'正在读取运行健康…':'运行健康未读到，请刷新。'}</Empty>:<>
       <p className="r-footnote">{healthSummary(data)}。这里只检查本机能否持续运行，不代表经营结果。</p>

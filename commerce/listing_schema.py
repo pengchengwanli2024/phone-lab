@@ -30,7 +30,7 @@ class ListingSchema:
     def __init__(self,service):
         self.service=service;self.core=service.core;self.live=service.live
         self.reader=ozon_reader.post;self.lock=threading.Lock();self.current=None
-        self.stopping=threading.Event();self.thread=None
+        self.stopping=threading.Event();self.thread=None;self._verified_cache={}
 
     def invoke(self,name,args):
         return {'commerce_listing_schema_get':self.get,'commerce_listing_schema_refresh':self.refresh}[name](**args)
@@ -53,9 +53,19 @@ class ListingSchema:
 
     def cache(self,connection,resource,category=0,typ=0,attribute=0,cursor=0):
         if not connection:return None
-        cached=self.live.snapshot(connection,self.kind(resource,category,typ,attribute,cursor))
-        if not cached:return None
-        if digest(canonical(cached['data']))!=cached['sha256']:raise ValueError('listing_schema_integrity_failed')
+        kind=self.kind(resource,category,typ,attribute,cursor)
+        with self.core.db()as db:
+            row=db.execute('SELECT s.id,s.payload,s.sha,s.observed FROM live_latest l JOIN live_snapshots s ON l.snapshot=s.id WHERE l.connection=? AND l.kind=?',(connection,kind)).fetchone()
+        if not row:return None
+        ident,raw,sha,observed=row
+        key=(ident,sha,digest(raw))
+        data=self._verified_cache.get(key)
+        if data is None:
+            data=json.loads(raw)
+            if digest(canonical(data))!=sha:raise ValueError('listing_schema_integrity_failed')
+            if len(self._verified_cache)>=32:self._verified_cache.clear()
+            self._verified_cache[key]=data
+        cached=dict(id=ident,data=data,sha256=sha,observed_at=observed)
         try:
             age=(datetime.now(timezone.utc)-datetime.fromisoformat(cached['observed_at'])).total_seconds()
             cached['fresh']=0<=age<=TTL

@@ -60,29 +60,35 @@ class OperatingRetrospect:
             value = value.get('code') or value.get('error')
         return value if isinstance(value, str) and CODE.fullmatch(value) else None
 
-    def _events(self, since):
+    def _events(self, since, until):
         """Yield (domain, code, at). Text other than a bounded code is never read out."""
         with self.core.db() as db:
             names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             def rows(table, sql, args=()):
                 return db.execute(sql, args).fetchall() if table in names else []
-            for raw, at in rows('agent_runs', "SELECT result,updated FROM agent_runs WHERE status IN ('failed','unknown','interrupted') AND updated>=? AND result IS NOT NULL", (since,)):
+            for raw, at in rows('agent_runs', "SELECT result,updated FROM agent_runs WHERE status IN ('failed','unknown','interrupted') AND updated BETWEEN ? AND ? AND result IS NOT NULL", (since, until)):
                 yield 'model_request', self._code(json.loads(raw)), at
-            for raw, at in rows('extension_runs', "SELECT document,created FROM extension_runs WHERE status IN ('failed','interrupted','unknown') AND created>=?", (since,)):
+            for raw, at in rows('extension_runs', "SELECT document,created FROM extension_runs WHERE status IN ('failed','interrupted','unknown') AND created BETWEEN ? AND ?", (since, until)):
                 doc = json.loads(raw);code = self._code(doc.get('error'))
                 cause = (doc.get('error_cause') or {}).get('type') if isinstance(doc.get('error_cause'), dict) else None
                 # A generic code is split by the recorded exception type, when it is a plain name.
                 if code == 'extension_execution_failed' and isinstance(cause, str) and TYPE.fullmatch(cause):
                     code = code + ':' + cause
                 yield 'extension', code, at
-            for (raw,) in rows('market_research_jobs', 'SELECT document FROM market_research_jobs'):
+            for raw, at in rows('market_research_jobs', """
+                    SELECT document, unixepoch(json_extract(document, '$.updated_at')) AS observed
+                    FROM market_research_jobs
+                    WHERE json_extract(document, '$.status') IN ('failed', 'partial')
+                      AND julianday(json_extract(document, '$.updated_at')) BETWEEN julianday(?, 'unixepoch') AND julianday(?, 'unixepoch')
+                    """, (since, until)):
                 job = json.loads(raw)
-                if job.get('status') in ('failed', 'partial'):
-                    yield 'market_research', self._code(job.get('error')) or ('market_research_partial' if job['status'] == 'partial' else None), None
-            for error, count in rows('live_http', "SELECT error,count(*) FROM live_http WHERE error IS NOT NULL AND at>=? GROUP BY error", (time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(since)),)):
-                for _ in range(min(count, 100000)):
-                    yield 'store_read', self._code(error), None
-            for raw, status, at in rows('operating_loop_work', "SELECT document,status,created FROM operating_loop_work WHERE status IN ('failed','unknown') AND created>=?", (since,)):
+                yield 'market_research', self._code(job.get('error')) or ('market_research_partial' if job['status'] == 'partial' else None), at
+            for error, at in rows('live_http', """
+                    SELECT error, unixepoch(at) FROM live_http
+                    WHERE error IS NOT NULL AND julianday(at) BETWEEN julianday(?, 'unixepoch') AND julianday(?, 'unixepoch')
+                    """, (since, until)):
+                yield 'store_read', self._code(error), at
+            for raw, status, at in rows('operating_loop_work', "SELECT document,status,created FROM operating_loop_work WHERE status IN ('failed','unknown') AND created BETWEEN ? AND ?", (since, until)):
                 yield 'operating_loop', self._code(json.loads(raw).get('error')) or 'operating_loop_' + status, at
 
     def get(self, window_days=7, at=None):
@@ -90,7 +96,7 @@ class OperatingRetrospect:
             raise ValueError('operating_retrospect_invalid_window')
         at = time.time() if at is None else at
         counts, uncoded = {}, {}
-        for domain, code, when in self._events(at - window_days * 86400):
+        for domain, code, when in self._events(at - window_days * 86400, at):
             if code is None:
                 uncoded[domain] = uncoded.get(domain, 0) + 1
                 continue

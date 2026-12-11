@@ -92,14 +92,57 @@ class ListingSubmissions(unittest.TestCase):
   # The original account may read with its rotated key; it cannot submit the old plan.
   r=self.app.listing_releases.get(**self.target)['request'];self.app.listing_releases.bind(self.rid,r['event_sha256'],'999','Synthetic operator matched the Ozon task',True,'recover-reference')
   r=self.app.listing_releases.get(**self.target)['request'];self.app.listing_releases.refresh(self.rid,r['event_sha256'],'recover-read');self.app.listing_releases.thread.join(5)
+  self.s.probe(self.rid);self.wait()
+  old=self.s.get(self.rid)
+  self.assertTrue(old['resolution_evidence_ready'])
+  # Even matching product details must be observed after the selected import receipt.
+  self.app.listing_releases.refresh(self.rid,old['release_event_sha256'],'new-import-read');self.app.listing_releases.thread.join(5)
+  r=self.app.listing_releases.get(**self.target)['request']
+  original_event=next(event for event in r['history'] if event['action']=='read_completed')
+  old=self.s.get(self.rid)
+  self.assertFalse(old['resolution_evidence_ready'])
+  with self.assertRaisesRegex(ValueError,'listing_submission_probe_after_readback_required'):
+   self.s.finish(p['id'],old['plan']['event_sha256'],'stale-probe',old['before']['sha256'],old['release_event_sha256'],
+                 'Synthetic owner','synthetic:old-probe','Synthetic probe before original readback',True)
+  # A later local review is the head but it is not the platform capture.
+  self.app.listing_releases.review(self.rid,r['event_sha256'],'needs_changes','Synthetic follow-up',True,'later-local-review')
   self.s.probe(self.rid);self.wait();v=self.s.get(self.rid)
   args=dict(plan_id=p['id'],expected_event_sha256=v['plan']['event_sha256'],idempotency_key='resolve',expected_before_sha256=v['before']['sha256'],expected_release_event_sha256=v['release_event_sha256'],operator='Synthetic owner',source_ref='synthetic:platform-review',note='Synthetic owner checked gallery, complete attributes, packaging and tax in the platform',confirmed=False)
   with self.assertRaisesRegex(ValueError,'confirmation_required'):self.s.finish(**args)
   result=self.s.finish(**{**args,'confirmed':True});self.assertEqual(result['plan']['state']['status'],'owner_confirmed')
   self.assertEqual(result['plan']['state']['completion_basis'],'owner_platform_attestation_not_transport_proof');self.assertEqual(len(self.writes),1)
+  event_sha=result['plan']['event_sha256']
+  references=result['plan']['state']['completion_evidence']
+  self.assertEqual(references['readback']['event_id'],original_event['id'])
+  self.assertEqual(references['readback']['sha256'],original_event['sha256'])
+  self.assertEqual(references['platform_probe']['sha256'],v['before']['sha256'])
+  self.assertEqual(references['application_event_sha256'],v['release_event_sha256'])
+  decision=self.s.resolution_export(p['id'],event_sha)
+  archive=json.loads(decision['content'])
+  self.assertEqual(archive['readback']['event']['id'],original_event['id'])
+  self.assertEqual(archive['request']['sha256'],p['request_sha256'])
+  self.assertEqual(archive['platform_probe']['data']['before'],v['before']['before'])
+  self.assertEqual(archive['owner_declaration']['event_sha256'],event_sha)
+  self.assertEqual(archive['owner_declaration']['dispatch_operator'],'Synthetic responsible operator')
+  self.assertEqual(archive['owner_declaration']['operator'],'Synthetic owner')
+  self.assertFalse(archive['platform_submission_verified'])
+  self.assertFalse(archive['external_execution_allowed'])
+  with self.assertRaisesRegex(ValueError,'listing_submission_conflict'):
+   self.s.resolution_export(p['id'],'0'*64)
+  # New local platform reads cannot move the confirmation to different evidence.
+  r=self.app.listing_releases.get(**self.target)['request']
+  self.app.listing_releases.refresh(self.rid,r['event_sha256'],'later-read');self.app.listing_releases.thread.join(5)
+  self.s.probe(self.rid);self.wait()
+  with patch.object(self.app.listing_releases,'read_credentials',side_effect=AssertionError('archive accessed credentials')):
+   self.assertEqual(self.s.resolution_export(p['id'],event_sha),decision)
   exported=json.loads(self.app.listing_releases.export(self.rid,self.app.listing_releases.get(**self.target)['request']['event_sha256'])['content'])
   self.assertFalse(exported['request']['platform_submission_verified']);self.assertEqual(exported['application_submission'],'operator_attested_after_unknown_dispatch')
   html=self.app.listing_releases.export(self.rid,self.app.listing_releases.get(**self.target)['request']['event_sha256'],format='html')['content'];self.assertIn('未知提交后由负责人核对声明，非传输证明',html);self.assertIn('整卡发布包装与税率',html)
+  self.assertIn(original_event['sha256'],html);self.assertIn('负责人核对人',html)
+  with self.app.core.db() as db:
+   db.execute('UPDATE live_snapshots SET payload=? WHERE id=?',('{}',references['platform_probe']['snapshot_id']))
+  with self.assertRaisesRegex(ValueError,'listing_submission_integrity'):
+   self.s.resolution_export(p['id'],event_sha)
  def test_concurrent_confirmation_is_single_body_and_expired_plan_cannot_run(self):
   from concurrent.futures import ThreadPoolExecutor
   p=self.prepare()
@@ -113,6 +156,34 @@ class ListingSubmissions(unittest.TestCase):
   self.s.reader=lambda path,body,*a:({'items':[]},'a'*64)if path==PRODUCT_PATH else original(path,body,*a)
   self.s.probe(self.rid);self.wait();v=self.s.get(self.rid)
   self.assertFalse(v['ready_to_prepare']);self.assertEqual(v['worker']['error'],'listing_submission_existing_product_missing');self.assertEqual(self.writes,[])
+ def test_new_candidate_can_probe_an_unused_offer_but_never_update_an_existing_offer(self):
+  from organization_candidates import save_research_candidate
+  with self.app.core.atomic():
+   case=save_research_candidate(self.app.core,task_id='synthetic-first-product',product={'url':'https://example.com/new-offer','title':'Synthetic new offer'})
+  target={**self.target,'case_id':case['id']}
+  current=self.app.listings.get(**target)
+  payload=copy.deepcopy(current['payload']);payload['fields']['sku']=self.sku
+  saved=self.app.listings.save(**target,payload=payload,expected_revision=current['revision'],expected_source_sha256=current['source_sha256'])
+  release=self.app.listing_releases.create(**target,expected_preview_sha256=saved['preview_sha256'],
+                                           note='Synthetic candidate',confirmed=True,idempotency_key='candidate')
+  self.s.probe(release['id']);self.wait()
+  self.assertEqual(self.s.get(release['id'])['worker']['error'],'listing_submission_candidate_offer_in_use')
+  self.assertEqual(self.reads,[(PRODUCT_PATH,{'offer_id':[self.sku]})])
+  self.s.reader=lambda *_:({'items':[]},'b'*64)
+  self.s.probe(release['id']);self.wait()
+  self.assertEqual(self.s.get(release['id'])['before']['before']['kind'],'new')
+  self.assertEqual(self.writes,[])
+ def test_new_trial_review_blocks_a_prepared_unattached_request_before_transport(self):
+  plan=self.prepare()
+  self.assertTrue(plan['can_submit'])
+  evidence=self.app.product_evidence.get(self.cid)
+  checks={key:{'status':'pending','note':'Synthetic missing evidence','evidence_refs':[]} for key in evidence['criteria']}
+  self.app.product_evidence.review_save(self.cid,{'decision':'hold','reason':'Synthetic HOLD','checks':checks},
+                                        evidence['dossier_sha256'],'new-hold','Synthetic reviewer')
+  self.assertFalse(self.s.get(self.rid,plan['id'])['plan']['can_submit'])
+  with self.assertRaisesRegex(ValueError,'listing_submission_trial_handoff_attachment_required'):
+   self.submit(plan)
+  self.assertEqual(self.writes,[])
  def test_packaging_drift_and_known_preconnection_failure_never_send_body(self):
   p=self.prepare();self.attrs['width']=999;self.submit(p);self.wait();v=self.s.get(self.rid)
   self.assertEqual(v['plan']['state']['status'],'failed_before_dispatch');self.assertEqual(self.writes,[])
@@ -176,3 +247,32 @@ class ListingSubmissions(unittest.TestCase):
   actions.thread.join(5);self.assertFalse(actions.thread.is_alive())
   self.assertEqual(len(self.writes),1);self.assertEqual(image_writes,[])
   self.assertEqual(actions.get(self.cid)['items'][0]['state']['error'],'listing_action_other_outcome_unresolved')
+
+ def test_deterministic_4xx_rejects_without_locking_sku_and_releases_config_lock_during_write(self):
+  from ozon_product_writer import post_once
+  from ozon_reader import ConnectionIssue
+  from unittest.mock import MagicMock
+  p=self.prepare('deterministic-400')
+  for status,expected in ((400,'ozon_write_rejected'),(401,'ozon_auth_or_permission'),(403,'ozon_auth_or_permission'),(429,'ozon_rate_limited'),(500,'ozon_write_outcome_unknown')):
+   c=MagicMock();r=MagicMock(status=status);r.read.return_value=b'{"message":"err"}';c.getresponse.return_value=r
+   with patch('ozon_product_writer.connection',return_value=c):
+    with self.assertRaisesRegex(ConnectionIssue,expected):post_once(p['body'],'123456','synthetic-key')
+  lock_free=[]
+  def reject_400(body,*args):
+   import threading
+   other=threading.Event()
+   def probe():
+    with self.app.live.config_lock:other.set()
+   t=threading.Thread(target=probe);t.start();t.join(2)
+   lock_free.append(other.is_set())
+   raise ConnectionIssue('ozon_write_rejected',400)
+  self.s.writer=reject_400
+  self.submit(p,key='reject-400');self.wait()
+  self.assertEqual(lock_free,[True])
+  v=self.s.get(self.rid,p['id'])
+  self.assertEqual(v['plan']['state']['status'],'failed_rejected')
+  self.assertEqual(v['plan']['state']['error'],'ozon_write_rejected')
+  self.assertFalse(v['plan']['can_submit'])
+  self.assertFalse(self.s.occupied_sku(self.app.live.config(),p['sku'],product_id=self.pid))
+  fresh=self.prepare('after-400')
+  self.assertTrue(fresh['can_submit'])

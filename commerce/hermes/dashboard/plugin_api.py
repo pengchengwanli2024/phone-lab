@@ -14,6 +14,8 @@ CONFIG_FILE = Path(__file__).resolve().parents[1] / "connection.json"
 MAX_REQUEST_BYTES = 131072  # 与现有宿主桥保持相同请求上限
 MAX_RESPONSE_BYTES = 16777216  # 单份内联界面的最大响应字节数
 TOOL_PATTERN = re.compile(r"commerce_(?:[a-z_]+|a2ui_[a-z_]+)")
+BROWSER_DOCUMENT = re.compile(r'<script id="commerce-embedded-[a-z][a-z0-9-]*" type="application/octet-stream" '
+                              r'data-commerce-fetch="1"></script>')
 
 class LocalFailure(Exception):
     """保留可公开的错误码，不把请求体或本机异常带进前端。"""
@@ -55,7 +57,8 @@ def validate_call(data):
 
 def local_request(method, path, data=None):
     """固定地址、禁代理、禁跳转；原后台仍执行工具权限与版本校验。"""
-    allowed = {("GET", "/workspace"), ("POST", "/v1/invoke"), ("POST", "/v1/connections/ticket")}
+    allowed = {("GET", "/workspace"), ("GET", "/workspace/embedded"),
+               ("POST", "/v1/invoke"), ("POST", "/v1/connections/ticket")}
     if (method, path) not in allowed: raise ValueError("invalid_local_route")
     origin, secret = connection()
     body = None if data is None else json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -84,9 +87,17 @@ def failure(exc):
 
 @router.get("/workspace")
 def workspace():
-    """读取已运行服务生成的同一 HTML，不执行项目代码、不复制数据。"""
+    """通过固定的本机路由读取完整内嵌工作台。"""
     try:
-        html = local_request("GET", "/workspace").decode("utf-8")
+        try:
+            payload = local_request("GET", "/workspace/embedded")
+        except LocalFailure as exc:
+            if (exc.status, exc.code) != (404, "not_found"):
+                raise
+            payload = local_request("GET", "/workspace")
+        html = payload.decode("utf-8")
+        if BROWSER_DOCUMENT.search(html):
+            raise LocalFailure(503, "workspace_inline_unavailable")
         return JSONResponse({"html": html}, headers={"Cache-Control": "no-store"})
     except Exception as exc: return failure(exc)
 

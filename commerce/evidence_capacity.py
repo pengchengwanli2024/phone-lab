@@ -1,9 +1,29 @@
 """Private, verified ZIP archival of old successful attempts only."""
 from collections import defaultdict
-import fcntl,hashlib,json,os
+import fcntl,hashlib,io,json,os
 from pathlib import Path
-import shutil,tempfile,time,uuid,zipfile
+import lzma,shutil,sqlite3,tempfile,time,uuid,zipfile
 from research import canonical
+from evidence_packs import consolidate, read_packed
+
+DEFAULT_LIMIT_BYTES = 512_000_000
+MIN_CONFIGURED_LIMIT_BYTES = 50_000_000
+MAX_CONFIGURED_LIMIT_BYTES = 10_000_000_000
+LIMIT_ENV = 'COMMERCE_COLLECTION_EVIDENCE_LIMIT_BYTES'
+
+
+def configured_limit():
+    raw = os.environ.get(LIMIT_ENV, '').strip()
+    if not raw:
+        return DEFAULT_LIMIT_BYTES
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError('collection_evidence_limit_invalid') from None
+    if not MIN_CONFIGURED_LIMIT_BYTES <= value <= MAX_CONFIGURED_LIMIT_BYTES:
+        raise ValueError('collection_evidence_limit_invalid')
+    return value
+
 
 def digest_file(path):
     h=hashlib.sha256()
@@ -12,9 +32,9 @@ def digest_file(path):
     return h.hexdigest()
 
 class EvidenceCapacity:
-    def __init__(self,core,state,limit=200_000_000,min_age=3600,keep=2):
+    def __init__(self,core,state,limit=None,min_age=3600,keep=2):
         self.core=core;self.state=Path(state);self.live=self.state/'collection-jobs';self.archives=self.state/'collection-archives'
-        self.limit,self.min_age,self.keep=limit,min_age,keep
+        self.limit,self.min_age,self.keep=(configured_limit() if limit is None else limit),min_age,keep
         if self.archives.is_symlink() or self.live.is_symlink():raise ValueError('evidence_directory_rejected')
         self.archives.mkdir(exist_ok=True,mode=0o700);self.archives.chmod(0o700)
         with core.db() as db:db.execute('CREATE TABLE IF NOT EXISTS collection_archives (id TEXT PRIMARY KEY,job_id TEXT,attempt INTEGER,status TEXT,document TEXT,UNIQUE(job_id,attempt))')
@@ -38,7 +58,7 @@ class EvidenceCapacity:
         with self.core.db() as db:
             if active:
                 ident=hashlib.sha256(b'collection-storage-warning').hexdigest()[:32]
-                db.execute("INSERT INTO collection_alerts VALUES (?,?,0,'collection_storage_warning','open',?) ON CONFLICT(job_id,attempt,code) DO UPDATE SET status=CASE WHEN collection_alerts.status='resolved' THEN 'open' ELSE collection_alerts.status END",(ident,'storage',time.time()))
+                db.execute("INSERT INTO collection_alerts(id,job_id,attempt,code,status,created_at,source) VALUES (?,?,0,'collection_storage_warning','open',?,'storage') ON CONFLICT(job_id,attempt,code) DO UPDATE SET status=CASE WHEN collection_alerts.status='resolved' THEN 'open' ELSE collection_alerts.status END",(ident,'storage',time.time()))
             else:db.execute("UPDATE collection_alerts SET status='resolved' WHERE job_id='storage' AND status IN ('open','acknowledged')")
 
     def eligible(self):
@@ -118,15 +138,18 @@ class EvidenceCapacity:
         with (self.state/'collection-archive.lock').open('a+') as lock:
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:return {'status':'busy','capacity':before,'archived':0}
-            count=0;failed=False
+            count=packed=0;failed=False
             for job,folder in self.eligible():
                 try:self.archive_one(job,folder);count+=1
                 except Exception:failed=True;break
                 if count>=3 or (not force and self.status()['status']=='ok'):break
+            if not failed and self.status()['status'] != 'ok':
+                try:packed=consolidate(self)
+                except (OSError,ValueError,sqlite3.Error,lzma.LZMAError,zipfile.BadZipFile):failed=True
         after=self.status();self.alerts(after)
         if failed:
-            with self.core.db() as db:db.execute("INSERT OR IGNORE INTO collection_alerts VALUES (?,?,0,'collection_archive_failed','open',?)",(hashlib.sha256(b'archive-failed').hexdigest()[:32],'archive',time.time()))
-        return {'status':'archive_failed_originals_retained' if failed else 'completed','capacity':after,'archived':count}
+            with self.core.db() as db:db.execute("INSERT OR IGNORE INTO collection_alerts(id,job_id,attempt,code,status,created_at,source) VALUES (?,?,0,'collection_archive_failed','open',?,'archive')",(hashlib.sha256(b'archive-failed').hexdigest()[:32],'archive',time.time()))
+        return {'status':'archive_failed_originals_retained' if failed else 'completed','capacity':after,'archived':count,'packed':packed}
 
     def listing(self):
         with self.core.db() as db:rows=[json.loads(r[0]) for r in db.execute('SELECT document FROM collection_archives ORDER BY rowid DESC LIMIT 100')]
@@ -136,6 +159,8 @@ class EvidenceCapacity:
         with self.core.db() as db:row=db.execute('SELECT document FROM collection_archives WHERE id=?',(archive_id,)).fetchone()
         if not row:raise ValueError('evidence_archive_not_found')
         receipt=json.loads(row[0]);path=self.archives/(receipt['id']+'.zip')
-        if digest_file(path)!=receipt['archive_sha256']:raise ValueError('evidence_archive_invalid')
-        self.verify_path(path,receipt['manifest_sha256'])
+        try:data=path.read_bytes()
+        except FileNotFoundError:data=read_packed(self.archives,receipt)
+        if hashlib.sha256(data).hexdigest()!=receipt['archive_sha256']:raise ValueError('evidence_archive_invalid')
+        self.verify_path(io.BytesIO(data),receipt['manifest_sha256'])
         return {'id':archive_id,'status':'verified','files':receipt['files'],'archive_sha256':receipt['archive_sha256']}

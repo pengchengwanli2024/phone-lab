@@ -294,8 +294,47 @@
         "S1"
       ],
       "artifact_kind": "supply",
-      "contract_version": 1,
-      "verification": "重新读取当前产物和来源哈希；任务完成标记不能代替检查"
+      "contract_version": 2,
+      "verification": "重新读取当前产物和来源哈希；任务完成标记不能代替检查",
+      "outputs": [
+        {
+          "key": "currency",
+          "label": "供应商报价币种",
+          "type": "ISO4217",
+          "required": true
+        },
+        {
+          "key": "purchase_cost",
+          "label": "单件采购成本（原币）",
+          "type": "number",
+          "required": true
+        },
+        {
+          "key": "lead_time_days",
+          "label": "交期（天）",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "key": "supplier",
+          "label": "供应商名称",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "source_ref",
+          "label": "报价来源与版本",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "quote_ref",
+          "label": "选用报价引用（quote_id/artifact_id/sha256）",
+          "type": "object",
+          "required": false
+        }
+      ],
+      "format": "JSON：currency/purchase_cost/lead_time_days/supplier/source_ref 必填；quote_ref 可选且须绑定当前报价版本；未知值保持 null，不填零。"
     },
     {
       "id": "S2",
@@ -305,8 +344,77 @@
         "S3"
       ],
       "artifact_kind": "economics",
-      "contract_version": 1,
-      "verification": "重新读取当前产物和来源哈希；任务完成标记不能代替检查"
+      "contract_version": 2,
+      "verification": "重新读取当前产物和来源哈希；任务完成标记不能代替检查",
+      "outputs": [
+        {
+          "key": "currency",
+          "label": "测算币种",
+          "type": "ISO4217",
+          "required": true
+        },
+        {
+          "key": "price",
+          "label": "售价",
+          "type": "number",
+          "required": true
+        },
+        {
+          "key": "purchase_cost",
+          "label": "采购成本",
+          "type": "number",
+          "required": true
+        },
+        {
+          "key": "domestic_shipping",
+          "label": "国内运费",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "packaging",
+          "label": "包装成本",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "fulfillment_cost",
+          "label": "履约与物流成本",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "electronic_fee",
+          "label": "平台电子费",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "commission_rate",
+          "label": "佣金比例",
+          "type": "rate",
+          "required": false
+        },
+        {
+          "key": "payment_rate",
+          "label": "支付费率",
+          "type": "rate",
+          "required": false
+        },
+        {
+          "key": "return_rate",
+          "label": "退货率假设",
+          "type": "rate",
+          "required": false
+        },
+        {
+          "key": "ad_rate",
+          "label": "广告费率假设",
+          "type": "rate",
+          "required": false
+        }
+      ],
+      "format": "JSON：currency/price/purchase_cost 必填；其余费用缺失时保持 null 并返回 HOLD，不按零计算。"
     },
     {
       "id": "S4",

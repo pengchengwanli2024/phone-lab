@@ -107,19 +107,7 @@ def workbench(service, demo=False, store_scope='all', expected_catalog_sha256=No
     live, live_alerts, stores = None, None, []
     for member in members:
         if member['kind'] == 'live':
-            config = service.live.config()
-            if config.get('connection_id') != member['reference']:
-                raise ValueError('store_scope_catalog_changed')
-            live = {'configured': bool(config.get('ozon_client_id') and config.get('ozon_api_key')),
-                    'orders_scope_confirmed': bool(config.get('orders_scope_confirmed')),
-                    'notifications_enabled': bool(config.get('notifications_enabled')),
-                    'feishu_received_confirmed': bool(config.get('feishu_received_confirmed'))}
-            for kind in ('orders', 'stock', 'sales'):
-                snapshot = service.live.snapshot(member['reference'], kind)
-                live[kind] = {'available': bool(snapshot), 'fresh': service.live._fresh(snapshot, config),
-                              'count': len(snapshot['data']['records']) if snapshot else None,
-                              'observed_at': snapshot['observed_at'] if snapshot else None}
-            live_alerts = service.live.alerts()
+            live, live_alerts = service.live.store_view(member['reference'])
             for row in live_alerts['alerts']:
                 row['store_scope'] = store_scope
         elif member['kind'] == 'platform':

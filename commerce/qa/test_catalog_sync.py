@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 from service import Commerce
@@ -56,6 +57,33 @@ class CatalogSyncTests(unittest.TestCase):
         self.assertEqual(len(self.app.business.listing(True)['sources']),1)
         self.assertEqual(self.sync()['imported_cases'],0)
         self.assertEqual(sources,self.app.business.listing(False)['sources'])
+    def test_refresh_and_inventory_projection_use_exact_store_fact_scope(self):
+        self.assertEqual(self.sync(case_id=self.cid)['status'], 'succeeded')
+        business = self.app.business
+        scope = {'platform': 'ozon', 'store_ref': 'ozon-live', 'subject_ref': self.cid}
+        original, = business.source_summaries(False, scope=scope)
+        current = business.source(original['id'])
+        other = copy.deepcopy(current['document'])
+        other['scope']['store_ref'] = 'other-store'
+        other['records'] = [{'key': 'price', 'value': '9999.00'}, {'key': 'title', 'value': 'Other store'}]
+        foreign = business.import_source(other, 'other-store-fact')
+        self.assertEqual(self.app.catalog.get(self.cid)['price'], '29.90')
+        self.assertEqual(self.app.catalog.get(self.cid)['name'], 'Synthetic API product')
+        self.assertIn(foreign['source_id'], {item['id'] for item in self.app.product_workspace.get(self.cid)['content_sources']})
+        noise = copy.deepcopy(other)
+        for index in range(500):
+            noise['scope']['subject_ref'] = f'unrelated-{index}'
+            business.import_source(noise, f'unrelated-fact-{index}')
+        changed = copy.deepcopy(INFO)
+        changed['items'][0]['price'] = '39.90'
+        with patch.dict(INFO, changed):
+            self.assertEqual(self.sync(case_id=self.cid)['status'], 'succeeded')
+        revised, = business.source_summaries(False, scope=scope)
+        self.assertEqual((revised['id'], revised['version']), (original['id'], 2))
+        self.assertEqual(business.source(original['id'], 1)['document'], current['document'])
+        self.assertEqual(business.source(foreign['source_id'])['document'], other)
+        self.assertEqual(self.app.catalog.get(self.cid)['price'], '39.90')
+
     def test_seeded_listing_preserves_exact_typed_attribute_ids_and_unknown_quantity(self):
         self.assertEqual(self.sync(case_id=self.cid)['status'],'succeeded')
         plan=self.app.listings.get(self.cid,'ozon','ozon-live','RU')

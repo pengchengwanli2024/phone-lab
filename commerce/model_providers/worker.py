@@ -5,6 +5,18 @@ from urllib.parse import urlsplit
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 
+def _usage(raw):
+    if not isinstance(raw,dict):return None
+    out={}
+    for key in ('prompt_tokens','completion_tokens','total_tokens','input_tokens','output_tokens','cached_input_tokens'):
+        val=raw.get(key)
+        if type(val) is int and 0<=val<=10**12:out[key]=val
+    if 'prompt_tokens' not in out and 'input_tokens' in out:out['prompt_tokens']=out['input_tokens']
+    if 'completion_tokens' not in out and 'output_tokens' in out:out['completion_tokens']=out['output_tokens']
+    if 'total_tokens' not in out and 'prompt_tokens' in out and 'completion_tokens' in out:
+        out['total_tokens']=out['prompt_tokens']+out['completion_tokens']
+    return out or None
+
 def main():
     data=json.load(sys.stdin);url=data['base_url']+'/chat/completions';host=urlsplit(url).hostname
     handlers=[NoRedirect()]
@@ -13,6 +25,7 @@ def main():
     if local:handlers.append(urllib.request.ProxyHandler({}))
     body={'model':data['model'],'stream':bool(data.get('stream')),'max_tokens':data['max_tokens'],'temperature':0,'tools':[],
           'messages':[{'role':'system','content':data['instructions']},{'role':'user','content':json.dumps(data['payload'],ensure_ascii=False)}]}
+    if body['stream']:body['stream_options']={'include_usage':True}
     if data.get('output_schema'):body['response_format']={'type':'json_schema','json_schema':{'name':'commerce_decision','strict':True,'schema':data['output_schema']}}
     elif data['json_mode']:body['response_format']={'type':'json_object'}
     headers={'Content-Type':'application/json'}
@@ -22,7 +35,7 @@ def main():
         with urllib.request.build_opener(*handlers).open(request,timeout=65) as response:
             if data.get('stream') and 'text/event-stream' in response.headers.get('Content-Type',''):
                 print(json.dumps({'stream_mode':'provider_deltas'}),flush=True)
-                parts=[];total=0;stopped=False;done=False;reported=''
+                parts=[];total=0;stopped=False;done=False;reported='';stream_usage=None
                 for line in response:
                     total+=len(line)
                     if total>1000000 or len(line)>262144:raise ValueError('agent_model_response_too_large')
@@ -33,6 +46,7 @@ def main():
                     except ValueError:raise ValueError('agent_model_invalid_json') from None
                     if event.get('error'):raise ValueError('agent_provider_outcome_unknown')
                     reported=str(event.get('model',reported))[:160]
+                    if _usage(event.get('usage')):stream_usage=_usage(event.get('usage'))
                     for choice in event.get('choices',[]):
                         if choice.get('index',0)!=0:continue
                         delta=choice.get('delta',{})
@@ -47,7 +61,7 @@ def main():
                         if reason in ('length','content_filter'):raise ValueError('agent_model_invalid_json')
                         if reason=='stop':stopped=True
                 if not done or not stopped:raise ValueError('agent_provider_outcome_unknown')
-                raw=json.dumps({'model':reported,'choices':[{'message':{'content':''.join(parts)},'finish_reason':'stop'}]}).encode()
+                raw=json.dumps({'model':reported,'choices':[{'message':{'content':''.join(parts)},'finish_reason':'stop'}],**({'usage':stream_usage} if stream_usage else {})}).encode()
             else:
                 if data.get('stream'):print(json.dumps({'stream_mode':'provider_final_only'}),flush=True)
                 raw=response.read(262145)
@@ -70,7 +84,8 @@ def main():
     except (KeyError,IndexError,TypeError,ValueError) as error:
         if str(error)=='agent_provider_unexpected_tool':raise
         raise ValueError('agent_model_invalid_json') from None
-    print(json.dumps({'decision':decision,'provider':'openai_compatible','model':data['model'],'reported_model':str(value.get('model',''))[:160]},ensure_ascii=False))
+    usage=_usage(value.get('usage'))
+    print(json.dumps({'decision':decision,'provider':'openai_compatible','model':data['model'],'reported_model':str(value.get('model',''))[:160],**({'usage':usage} if usage else {})},ensure_ascii=False))
 
 if __name__=='__main__':
     try:main()

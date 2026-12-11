@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import {zodV3SchemaKind} from '../zod-v3-schema-kind.mjs';
 
 // Actual installed SurfaceView + manager; labels/order must never determine input names.
 const output = path.resolve('../../.local/coordination/first-batch-20261114/component-contract-renderer.cjs');
@@ -13,9 +14,10 @@ const bundle = await build({ stdin: { contents: `
 export { commerceUI, CalculationContext } from './src/calculation';
 export { SurfaceView, GenerativeUIRuntimeContext } from '@copilotkit/react-core/v2/generative-ui/native';
 export { GenerativeUISurfaceManager, createGenerativeUIDispatcher } from '@copilotkit/core/generative-ui';
+export { zodToJsonSchema } from 'zod-to-json-schema';
 export { createElement } from 'react';
 export { renderToStaticMarkup } from 'react-dom/server';
-`, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react', 'react-dom/server'], nodePaths: [path.resolve('node_modules')] });
+`, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react', 'react-dom/server'], nodePaths: [path.resolve('node_modules')], plugins:[zodV3SchemaKind],metafile:true });
 // Keep React single-instance and resolve it relative to the workbench, not the private output directory.
 const require = createRequire(path.resolve('package.json'));
 const module = { exports: {} };
@@ -37,6 +39,17 @@ function render(operations, values = {}) {
   const state = { values, onChange() {}, calculate() {}, save() {}, busy: false, dirty: false, bound: false, errors: {} };
   return renderToStaticMarkup(h(GenerativeUIRuntimeContext.Provider, { value: runtime }, h(CalculationContext.Provider, { value: state }, h(SurfaceView, { surface }))));
 }
+test('the compact converter uses the installed Zod v3 kinds without the v3 parser', () => {
+  assert.ok(Object.keys(bundle.metafile.inputs).some(name=>name.startsWith('zod-v3-schema-kind:')));
+  assert.ok(!Object.keys(bundle.metafile.inputs).some(name=>name.endsWith('/zod/v3/types.js')));
+  const {z}=require('zod/v3');
+  const schema=z.object({
+    choices:z.record(z.enum(['hold','trial']),z.array(z.number().int()).min(1)),
+    selected:z.union([z.literal('hold'),z.literal('trial')]).optional(),
+  }).strict();
+  const reference=require('zod-to-json-schema').zodToJsonSchema(schema,'TrialDecision');
+  assert.deepEqual(module.exports.zodToJsonSchema(schema,'TrialDecision'),reference);
+});
 test('renamed field labels preserve stable input names and percentage display', () => {
   const changed = structuredClone(payload);
   for (const node of changed[0].createSurface.components) if (node.id.startsWith('field_')) node.label = 'New label <safe>';

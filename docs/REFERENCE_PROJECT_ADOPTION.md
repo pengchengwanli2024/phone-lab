@@ -44,3 +44,4 @@ Sealeap、Nexscope和Maps根许可原件为MIT；Oxylabs当前许可缺失。以
 | [A2UI](https://github.com/a2ui-project/a2ui) | `0d3ebdcd` | Apache-2.0 | 能力协商声明；官方 feature ID 精确声明支持范围 | 本项目固定的 v1.0 四份 schema 与上游当前 `specification/v1_0/json` 逐字节一致，无协议漂移；不回退 v0.9/0.8，不采用 Draft 状态的 proposals 与 `renderer_data_model` 双向同步 |
 
 两个已落地实现的细节、与来源的差异以及明确未采纳项见 [SOURCE-INTEGRATION.md](../commerce/SOURCE-INTEGRATION.md) 的第三批与“外部 agent 平台”两节。
+

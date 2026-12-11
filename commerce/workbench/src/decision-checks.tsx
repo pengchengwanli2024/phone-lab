@@ -2,6 +2,8 @@ import {useRef,useState,type ReactNode} from 'react';
 import {api,errorText} from './api';
 import {blank,buildInput,InputProblem,kinds,label,problemText,samples,titles,tone,tools,type Form,type Kind} from './decision-checks-state';
 import {Badge,Button,Empty,ErrorNotice,Panel} from './ui';
+import {ExperimentLedger} from './experiment-ledger';
+import {ShipmentLedger} from './fulfillment-ledger';
 import './decision-checks.css';
 
 type Row=Record<string,any>;
@@ -18,6 +20,7 @@ const tableHelp:Record<string,string>={
   competitor:'每行一次快照。observed_at 为 YYYY-MM-DD 或 YYYY-MM-DDTHH:MM:SSZ；填写 price 时必须填 currency。',
   events:'event_type 填 RECEIVED / LOST_FOUND / TRANSFER / ADJUSTMENT；日期为 YYYY-MM-DD。',
   claims:'state 填 OPEN / RESOLVED / REJECTED；被驳回的索赔不计入已索赔。可只保留表头。',
+  milestones:'type 填 dispatched / picked_up / in_transit / delivered / exception / returned；event_date 在发货与核对日期之间；source_ref 必填。',
 };
 
 function Field({label:text,children,wide}:{label:string;children:ReactNode;wide?:boolean}){return <label className={'ui-field'+(wide?' r-decision-wide':'')}>{text}{children}</label>;}
@@ -56,22 +59,24 @@ function Inputs({kind,form,set}:{kind:Kind;form:Form;set:(key:string,value:strin
   if(kind==='competitor')return area('table','快照表（CSV 或从表格直接粘贴）',tableHelp.competitor,8);
   if(kind==='demand')return <>{text('country_code','国家代码',{maxLength:2,placeholder:'RU'})}{text('query','查询词',{maxLength:200})}{text('as_of_month','截至月份',{placeholder:'YYYY-MM'})}
     <Field label="窗口月数"><select value={form.months||'12'} onChange={e=>set('months',e.target.value)}>{['12','24','36'].map(v=><option key={v} value={v}>{v}</option>)}</select></Field>{area('table','月度序列表',tableHelp.demand,8)}</>;
-  if(kind==='shipment')return <>{text('shipment_ref','货件编号')}{text('sku','SKU')}{text('expected_quantity','应收数量',{inputMode:'numeric'})}{text('shipped_date','发货日期',{type:'date'})}{text('as_of','核对日期',{type:'date'})}
+  if(kind==='shipment')return <>{text('platform','平台',{maxLength:40,placeholder:'ozon'})}{text('store_id','店铺引用')}{text('market','市场',{maxLength:20,placeholder:'RU'})}{text('warehouse','仓库')}{text('shipment_ref','货件编号')}{text('sku','SKU')}{text('carrier_ref','承运商引用（可留空）')}{text('tracking_ref','运单号（可留空）')}{text('expected_quantity','应收数量',{inputMode:'numeric'})}{text('shipped_date','发货日期',{type:'date'})}{text('as_of','核对日期',{type:'date'})}
     {text('proposed_claim_quantity','拟索赔数量（可留空）',{inputMode:'numeric'})}{text('in_transit_window_days','在途观察天数（默认14）',{inputMode:'numeric'})}{text('claim_window_days','索赔窗口天数（默认90）',{inputMode:'numeric'})}
-    {area('events','收货事件',tableHelp.events,5)}{area('claims','已有索赔',tableHelp.claims,3)}</>;
+    {area('events','收货事件',tableHelp.events,5)}{area('claims','已有索赔',tableHelp.claims,3)}{area('milestones','履约里程碑',tableHelp.milestones,5)}{text('record_source','本次履约证据来源',{maxLength:2000})}</>;
   return <>{text('primary_metric','主要指标')}<Field label="指标方向"><select value={form.higher_is_better||'true'} onChange={e=>set('higher_is_better',e.target.value)}><option value="true">越高越好</option><option value="false">越低越好</option></select></Field>
     {text('baseline_trials','基线样本数',{inputMode:'numeric'})}{text('baseline_successes','基线达成数',{inputMode:'numeric'})}{text('variant_trials','变体样本数',{inputMode:'numeric'})}{text('variant_successes','变体达成数',{inputMode:'numeric'})}
     {text('min_sample_per_arm','每组最少样本（默认100）',{inputMode:'numeric'})}{text('budget_cap','预算上限（可留空）',{inputMode:'decimal'})}{text('budget_spent','已花费（可留空）',{inputMode:'decimal'})}
     {area('changed_variables','本次改动的变量（每行一个；多于一个时不宣布胜出）','例如：主图',2)}{area('external_interference','外部干扰（每行一条，可留空）','例如：平台大促、断货、竞品降价',2)}</>;
 }
 
-/** Read-only page over the five stateless decision checks. Nothing is saved. */
-export function DecisionChecks(){
+/** Decision checks plus explicit local ledgers for experiment and fulfillment evidence. */
+export function DecisionChecks({demo=false}:{demo?:boolean}){
   const [kind,setKind]=useState<Kind>('scorecard');
   const [forms,setForms]=useState<Record<Kind,Form>>(()=>({...blank}));
   const [results,setResults]=useState<Partial<Record<Kind,{value:Row;basis:string;sample:boolean}>>>({});
   const [errors,setErrors]=useState<Partial<Record<Kind,string>>>({}),[busy,setBusy]=useState(false),[samplesUsed,setSamplesUsed]=useState<Partial<Record<Kind,boolean>>>({});
-  const version=useRef(0),form=forms[kind],result=results[kind],basis=JSON.stringify(form),stale=!!result&&result.basis!==basis;
+  const version=useRef(0),form=forms[kind],result=results[kind],basis=JSON.stringify(form);
+  const stale=!!result&&(result.basis!==basis||result.sample!==!!samplesUsed[kind]);
+  const shipmentSynthetic=demo||!!samplesUsed.shipment;
   const set=(key:string,value:string)=>setForms(all=>({...all,[kind]:{...all[kind],[key]:value}}));
   async function run(){
     if(busy)return;const request=++version.current,current=kind,snapshot=basis,sample=!!samplesUsed[kind];
@@ -84,7 +89,7 @@ export function DecisionChecks(){
     finally{if(request===version.current)setBusy(false);}
   }
   return <div className="r-page r-decision-checks">
-    <div className="r-page-heading"><div><h1>经营决策检查</h1><p>用你提供的数据做五类只读检查。不读取店铺、不保存、不建任务、不调用模型；每个结果都需要人工核对来源后再使用。</p></div></div>
+    <div className="r-page-heading"><div><h1>经营决策检查</h1><p>选品、需求和竞品检查只读取你提供的数据；货件可在下方保存本地履约证据和可更新账本，增长实验可保存冻结设计、期间观察和版本化结论。所有结果仍需人工核对来源；不调用承运商、店铺写接口或模型。</p></div></div>
     <div className="r-tabs" role="group" aria-label="检查类型">{kinds.map(id=><Button key={id} aria-pressed={kind===id} onClick={()=>setKind(id)}>{titles[id]}</Button>)}</div>
     <Panel title={titles[kind]} action={<div className="r-actions"><Button onClick={()=>{setForms(all=>({...all,[kind]:{...samples[kind]}}));setSamplesUsed(all=>({...all,[kind]:true}));}}>填入合成示例</Button><Button onClick={()=>{setForms(all=>({...all,[kind]:{...blank[kind]}}));setSamplesUsed(all=>({...all,[kind]:false}));}}>清空</Button></div>}>
       <p className="r-decision-intro">{intro[kind]}</p>
@@ -97,5 +102,7 @@ export function DecisionChecks(){
           :<Empty>{result?'输入已变化，请重新检查。':'填写数据后点“检查”。'}</Empty>}
       </section>
     </Panel>
+    {kind==='shipment'&&<ShipmentLedger key={String(shipmentSynthetic)} form={form} result={result} stale={stale} synthetic={shipmentSynthetic} onLoad={next=>{setForms(all=>({...all,shipment:next}));setResults(all=>({...all,shipment:undefined}));}}/>}
+    {kind==='experiment'&&<ExperimentLedger key={String(demo)} demo={demo}/>}
   </div>;
 }

@@ -45,7 +45,7 @@ class CatalogEvidenceMediaTests(unittest.TestCase):
     def source(self, *, cid=None, kind='competitor', role='original', raw=WEBP, count=1, image_url=None):
         cid = cid or self.cid; self.sequence += 1; key = str(self.sequence)
         dossier = self.app.product_evidence
-        payload = dict(kind=kind, platform='other', label='Synthetic '+kind, url='https://example.com/source/'+key,
+        payload = dict(kind=kind, platform='other', market='RU', merchant='Synthetic merchant', label='Synthetic '+kind, url='https://example.com/source/'+key,
             model='', variant='', observed_at=datetime.now(timezone.utc).isoformat(), valid_until='',
             review_state='unreviewed', verification_note='', rights_status='reference_only', rights_evidence='',
             notes='', quote_ids=[], images=[], metrics={}, archived=False)

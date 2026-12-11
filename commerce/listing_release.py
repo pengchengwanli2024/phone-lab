@@ -11,10 +11,16 @@ import threading
 import uuid
 from research import canonical,digest
 import ozon_reader
+import listing_trial_handoff
 from listing_release_reads import IMPORT_PATH,PRODUCT_PATH,identifier,import_projection,product_projection
 
 FROZEN=('schema','target','payload','source_sha256','saved_source_sha256','revision','checks',
-        'delivery_package_sha256','delivery_status','invalid_source_fields','platform_schema','owner_review')
+        'delivery_package_sha256','delivery_status','delivery_review_reference','invalid_source_fields','platform_schema','owner_review')
+_HANDOFF_UNREAD = object()
+READ_RESULT_EVENTS = frozenset(('read_completed', 'read_failed', 'read_superseded'))
+HISTORY_PAGE_SIZE = 20
+TRIAL_DECISION_EXPORT = 'commerce_listing_release_trial_decision'
+READ_ONLY = frozenset({TRIAL_DECISION_EXPORT})
 
 
 def definitions(schema,string):
@@ -22,12 +28,13 @@ def definitions(schema,string):
     event={'request_id':string,'expected_event_sha256':{'type':'string','maxLength':64},'idempotency_key':string}
     confirm={'confirmed':{'type':'boolean'},'note':{'type':'string','maxLength':2000}}
     return [
-        ('commerce_listing_release_get','只读版本固定的本地发布申请、审阅和外部任务/商品回读；不提交平台',schema({**target,'request_id':string},list(target))),
-        ('commerce_listing_release_create','将准确保存版本追加为本地发布申请；保留缺项和专业门禁，不排队提交平台',schema({**target,**confirm,'expected_preview_sha256':string,'idempotency_key':string},[*target,*confirm,'expected_preview_sha256','idempotency_key'])),
+        ('commerce_listing_release_get','只读版本固定的本地发布申请、审阅和回读；可按申请内事件编号翻阅历史',schema({**target,'request_id':string,'history_before_event_id':string},list(target))),
+        ('commerce_listing_release_create','将准确方案保存为本地发布申请；可按摘要附上试销决定，不排队提交',schema({**target,**confirm,'expected_preview_sha256':string,'expected_trial_handoff_sha256':string,'idempotency_key':string},[*target,*confirm,'expected_preview_sha256','idempotency_key'])),
         ('commerce_listing_release_review','记录申请已阅、退回或撤回本地申请；不批准合规，不取消平台任务',schema({**event,**confirm,'decision':{'type':'string','enum':['acknowledged','needs_changes','withdrawn']}},[*event,*confirm,'decision'])),
         ('commerce_listing_release_bind','明确记录由用户另行提交的Ozon任务引用，等待接口核对；不证明已提交或获得本系统批准',schema({**event,'task_id':{'type':'string','maxLength':19},'source_ref':{'type':'string','maxLength':1000},'confirmed':{'type':'boolean'}},[*event,'task_id','source_ref','confirmed'])),
         ('commerce_listing_release_refresh','明确读取绑定外部任务及准确商品ID；不重放提交，导入受理不等于发布成功',schema(event,list(event))),
-        ('commerce_listing_release_export','导出准确申请与回执版本的私有审阅包；不是平台导入文件或发布批准',schema({'request_id':string,'expected_event_sha256':{'type':'string','maxLength':64},'format':{'type':'string','enum':['json','html']}},['request_id','expected_event_sha256'])),
+        ('commerce_listing_release_export','导出当前申请审阅包，或按 receipt_event_id 和原摘要导出只读历史回执 JSON',schema({'request_id':string,'expected_event_sha256':{'type':'string','maxLength':64},'receipt_event_id':string,'format':{'type':'string','enum':['json','html']}},['request_id','expected_event_sha256'])),
+        (TRIAL_DECISION_EXPORT,'按原申请编号和摘要读取附带的试销决定单。新申请读固定文件，旧申请按原评审回查。',schema({'request_id':string,'expected_request_sha256':{'type':'string','maxLength':64}},['request_id','expected_request_sha256'])),
         ('commerce_listing_release_image','只读获取准确申请固定链接的产品图片预览；公开HTTPS、不携带店铺凭据，不采用最新候选替代旧版本',schema({'request_id':string,'expected_request_sha256':string,'index':{'type':'integer','minimum':0,'maximum':19}},['request_id','expected_request_sha256','index'])),
     ]
 
@@ -41,11 +48,15 @@ class ListingReleases:
     def __init__(self,service):
         self.service=service;self.core=service.core;self.org=service.organization;self.live=service.live
         self.reader=ozon_reader.post;self.lock=threading.Lock();self.stopping=threading.Event();self.current=None;self.thread=None
+        with self.core.db() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS listing_trial_decision_files '
+                       '(request_id TEXT PRIMARY KEY, content TEXT NOT NULL)')
 
     def invoke(self,name,args):
         return {'commerce_listing_release_get':self.get,'commerce_listing_release_create':self.create,
             'commerce_listing_release_review':self.review,'commerce_listing_release_bind':self.bind,
-            'commerce_listing_release_refresh':self.refresh,'commerce_listing_release_export':self.export,'commerce_listing_release_image':self.image}[name](**args)
+            'commerce_listing_release_refresh':self.refresh,'commerce_listing_release_export':self.export,'commerce_listing_release_image':self.image,
+            TRIAL_DECISION_EXPORT:self.trial_decision}[name](**args)
 
     @staticmethod
     def kind(target):return 'listing_release_'+digest(canonical(target))[:24]
@@ -81,9 +92,59 @@ class ListingReleases:
 
     def head(self,r):
         with self.core.db()as db:row=db.execute('SELECT id,payload,sha,created FROM org_artifacts WHERE case_id=?AND kind=?ORDER BY created DESC,id DESC LIMIT 1',(r['data']['target']['case_id'],self.event_kind(r['id']))).fetchone()
-        h=self.intact(row)
-        if h and(h['data']['request_id']!=r['id']or h['data']['request_sha256']!=r['sha256']):raise ValueError('listing_release_integrity_failed')
-        return h
+        return self.checked_event(r,row)
+
+    def checked_event(self,r,row):
+        event=self.intact(row)
+        if event:
+            data=event['data']
+            if (data.get('schema')!='listing-release-event-v1'or data.get('request_id')!=r['id']
+                    or data.get('request_sha256')!=r['sha256']):
+                raise ValueError('listing_release_integrity_failed')
+        return event
+
+    def event(self,r,event_id):
+        if not isinstance(event_id,str)or not re.fullmatch('[a-f0-9]{32}',event_id):
+            raise ValueError('listing_release_event_not_found')
+        with self.core.db()as db:
+            row=db.execute('SELECT id,payload,sha,created FROM org_artifacts WHERE id=? AND case_id=? AND kind=?',
+                           (event_id,r['data']['target']['case_id'],self.event_kind(r['id']))).fetchone()
+        if not row:
+            raise ValueError('listing_release_event_not_found')
+        return self.checked_event(r,row)
+
+    def completed_readback(self, request, state):
+        """Find the original capture even when a later review is the current head."""
+        read = state['read']
+        with self.core.db() as db:
+            row = db.execute('SELECT id,payload,sha,created FROM org_artifacts WHERE case_id=? AND kind=? AND idem=?',
+                             (request['data']['target']['case_id'], self.event_kind(request['id']),
+                              self.key('result', read['id']))).fetchone()
+        event = self.checked_event(request, row)
+        if (not event or event['data']['action'] != 'read_completed'
+                or event['data']['state']['read'] != read
+                or event['data']['state']['observation'] != state['observation']):
+            raise ValueError('listing_release_integrity_failed')
+        return event
+
+    def history(self,r,before_event_id=None):
+        args=(r['data']['target']['case_id'],self.event_kind(r['id']))
+        earlier=''
+        if before_event_id is not None:
+            anchor=self.event(r,before_event_id)
+            earlier=' AND (created,id)<(?,?)'
+            args+= (anchor['created_at'],anchor['id'])
+        with self.core.db()as db:
+            rows=db.execute(
+                'SELECT id,payload,sha,created FROM org_artifacts WHERE case_id=? AND kind=?'
+                +earlier+' ORDER BY created DESC,id DESC LIMIT ?',(*args,HISTORY_PAGE_SIZE+1)).fetchall()
+        records=[]
+        for row in rows[:HISTORY_PAGE_SIZE]:
+            event=self.checked_event(r,row);data=event['data']
+            records.append(dict(id=event['id'],sha256=event['sha256'],at=event['created_at'],action=data['action'],
+                                decision=data['state']['decision'],note=data['state']['note'],detail=data['detail']))
+        cursor=records[-1]['id'] if len(rows)>HISTORY_PAGE_SIZE else None
+        return records,cursor
 
     @staticmethod
     def state(head):return copy.deepcopy(head['data']['state'])if head else dict(decision='pending',note='',external=None,observation=None,read={'status':'not_requested','error':None})
@@ -97,11 +158,16 @@ class ListingReleases:
     @staticmethod
     def receipt(value,rid):return dict(id=value['id'],sha256=value['sha256'],request_id=rid,external_operations_executed=False)
 
-    def create(self,case_id,platform,store_ref,market,expected_preview_sha256,note,confirmed,idempotency_key):
+    def create(self,case_id,platform,store_ref,market,expected_preview_sha256,note,confirmed,idempotency_key,
+               expected_trial_handoff_sha256=None):
         if confirmed is not True:raise ValueError('listing_release_confirmation_required')
         text=clean_note(note);target,_=self.service.listings.scope(case_id,platform,store_ref,market)
-        kind=self.kind(target);key=self.key('create',idempotency_key);sig=digest(canonical([target,expected_preview_sha256,text,confirmed]))
-        with self.live.config_lock,self.core.atomic():
+        kind=self.kind(target);key=self.key('create',idempotency_key)
+        operation=[target,expected_preview_sha256,text,confirmed]
+        if expected_trial_handoff_sha256 is not None:
+            operation.append(expected_trial_handoff_sha256)
+        sig=digest(canonical(operation))
+        with self.live.config_lock,self.core.atomic() as db:
             old=self.duplicate(case_id,kind,key,sig)
             if old:return self.receipt(old,old['id'])
             plan=self.service.listings.get(**target)
@@ -113,7 +179,19 @@ class ListingReleases:
             d=dict(schema='listing-release-request-v1',target=target,preview_sha256=plan['preview_sha256'],frozen=frozen,note=text,
                 synthetic=plan['synthetic'],connection_binding=self.binding(target,plan['synthetic']),request_sha256=sig,
                 authority='local_request_only_no_marketplace_submission')
+            if listing_trial_handoff.required(self.service,target):
+                d['trial_handoff_required']=True
+            if expected_trial_handoff_sha256 is not None:
+                resolved=listing_trial_handoff.resolve(self.service,plan)
+                if not resolved or resolved[0]['sha256']!=expected_trial_handoff_sha256:
+                    raise ValueError('listing_release_trial_handoff_changed')
+                handoff,decision_file=resolved
+                d['trial_handoff']=handoff
+                d['trial_decision_archive']={key:decision_file[key] for key in ('filename','sha256')}
             result=self.org._store(case_id,kind,d,key)
+            if expected_trial_handoff_sha256 is not None:
+                db.execute('INSERT INTO listing_trial_decision_files VALUES (?,?)',
+                           (result['id'],decision_file['content']))
             return {**result,'request_id':result['id']}
 
     def _write(self,r,h,state,action,key,sig,detail=None):
@@ -142,6 +220,9 @@ class ListingReleases:
             if decision=='acknowledged':
                 current=self.service.listings.get(**r['data']['target'])
                 if current['preview_sha256']!=r['data']['preview_sha256']:raise ValueError('listing_release_request_outdated')
+                if r['data'].get('trial_handoff') and not self.trial_handoff_matches(
+                        r['data'],listing_trial_handoff.current(self.service,current)):
+                    raise ValueError('listing_release_trial_handoff_changed')
             s.update(decision=decision,note=text)
             return {**self._write(r,h,s,'review',key,sig),'request_id':request_id}
 
@@ -243,14 +324,16 @@ class ListingReleases:
             with self.live.config_lock,self.core.atomic()as db:
                 r=self.request(r['id']);h=self.head(r);s=self.state(h);now=datetime.now(timezone.utc).isoformat()
                 if self.service.listing_schema.connection(self.live.config())!=self.service.listing_schema.connection(c):error='listing_release_connection_changed';buffers=[]
+                same=(bool(s['external']and s['external']['task_id']==job['task_id'])
+                      and s['read'].get('id')==job['id'] and s['read']['status']=='running')
                 evidence=[]
                 for data in buffers:
                     data={**data,'scope':dict(request_id=r['id'],task_id=job['task_id'],sku=r['data']['frozen']['payload']['fields']['sku'])}
                     encoded=canonical(data);sha=digest(encoded);snapshot=uuid.uuid4().hex;kind='listing-release:'+digest(canonical(data['scope']))[:32]+':'+('import'if data['endpoint']==IMPORT_PATH else'product')
                     db.execute('INSERT INTO live_snapshots VALUES(?,?,?,?,?,?)',(snapshot,r['data']['connection_binding'],kind,encoded,sha,now))
-                    db.execute('INSERT OR REPLACE INTO live_latest VALUES(?,?,?)',(r['data']['connection_binding'],kind,snapshot))
+                    if same:
+                        db.execute('INSERT OR REPLACE INTO live_latest VALUES(?,?,?)',(r['data']['connection_binding'],kind,snapshot))
                     evidence.append(dict(snapshot_id=snapshot,sha256=sha,observed_at=now,endpoint=data['endpoint']))
-                same=bool(s['external']and s['external']['task_id']==job['task_id'])
                 if same:
                     s['read']=dict(id=job['id'],status='failed'if error else'succeeded',error=error,evidence=evidence)
                     if not error:s['observation']={**observation,'evidence':evidence,'observed_at':now}
@@ -259,15 +342,34 @@ class ListingReleases:
             self.current=None;self.lock.release()
 
     def source(self,r,ref):
-        with self.core.db()as db:row=db.execute('SELECT connection,payload,sha FROM live_snapshots WHERE id=?',(ref['snapshot_id'],)).fetchone()
-        if not row or row[0]!=r['data']['connection_binding']or row[2]!=ref['sha256']or digest(row[1])!=ref['sha256']:raise ValueError('listing_release_integrity_failed')
+        with self.core.db()as db:row=db.execute('SELECT connection,payload,sha,observed FROM live_snapshots WHERE id=?',(ref['snapshot_id'],)).fetchone()
+        if (not row or row[0]!=r['data']['connection_binding'] or row[2]!=ref['sha256']
+                or digest(row[1])!=ref['sha256'] or row[3]!=ref['observed_at']):
+            raise ValueError('listing_release_integrity_failed')
         data=json.loads(row[1])
-        if data['scope']['request_id']!=r['id']or data['scope']['sku']!=r['data']['frozen']['payload']['fields']['sku']:raise ValueError('listing_release_integrity_failed')
+        if (data['scope']['request_id']!=r['id'] or data['scope']['sku']!=r['data']['frozen']['payload']['fields']['sku']
+                or data['endpoint']!=ref['endpoint']):
+            raise ValueError('listing_release_integrity_failed')
         return data
 
-    def public(self,r,plan):
+    @staticmethod
+    def trial_handoff_matches(data,current_handoff):
+        frozen=data.get('trial_handoff')
+        return not frozen or bool(current_handoff and current_handoff['sha256']==frozen['sha256'])
+
+    def public(self,r,plan,current_handoff=_HANDOFF_UNREAD,history_before_event_id=None,trial_required=None):
         d=r['data'];h=self.head(r);s=self.state(h);missing=[x['id']for x in d['frozen']['checks']if x['status']!='prepared']
-        current=plan['preview_sha256']==d['preview_sha256'];read=s['read']
+        if trial_required is None:
+            trial_required=listing_trial_handoff.required(self.service,d['target'])
+        trial_required=bool(trial_required or d.get('trial_handoff_required'))
+        if current_handoff is _HANDOFF_UNREAD:
+            current_handoff=listing_trial_handoff.current(self.service,plan) if trial_required or d.get('trial_handoff') else None
+        handoff_current=self.trial_handoff_matches(d,current_handoff)
+        current=plan['preview_sha256']==d['preview_sha256'] and handoff_current;read=s['read']
+        if d.get('trial_handoff') and d['trial_handoff']['issues']:
+            missing.append('trial_handoff_review')
+        elif trial_required and not d.get('trial_handoff'):
+            missing.append('trial_handoff_attachment' if current_handoff else 'trial_handoff_review')
         if read['status']=='running'and(not self.current or self.current['id']!=read['id']):read={**read,'status':'interrupted','error':'listing_release_read_interrupted_no_automatic_retry'}
         observation=s['observation'];differences=[];import_record=None;product_record=None
         fresh=False
@@ -282,37 +384,47 @@ class ListingReleases:
             if product_record:
                 differences=self.service.listing_reconciliation.differences(d['frozen']['payload']['fields'],{'status':'observed','matches':[product_record]})
         status='withdrawn'if s['decision']=='withdrawn'else'needs_changes'if s['decision']=='needs_changes'else'outdated'if not current else'blocked'if missing else'awaiting_execution_authority'
-        with self.core.db()as db:rows=db.execute('SELECT id,payload,sha,created FROM org_artifacts WHERE case_id=?AND kind=?ORDER BY created DESC,id DESC LIMIT 20',(d['target']['case_id'],self.event_kind(r['id']))).fetchall()
-        history=[]
-        for row in rows:
-            item=self.intact(row);event=item['data'];history.append(dict(id=item['id'],sha256=item['sha256'],at=item['created_at'],action=event['action'],decision=event['state']['decision'],note=event['state']['note'],detail=event['detail']))
+        history,cursor=self.history(r,history_before_event_id)
         submission=self.service.listing_submissions.summary(r['id'])
         if submission and submission['state']['dispatch_started']and s['decision']!='withdrawn':status=submission['state']['status']
         extra={'system_submission':submission}if submission else{}
         if submission:
             try:self.read_credentials(r);extra['readback_connection_current']=True
             except ValueError:extra['readback_connection_current']=False
-        return dict(**extra,id=r['id'],sha256=r['sha256'],event_sha256=h['sha256']if h else'',created_at=r['created_at'],target=d['target'],frozen=d['frozen'],note=d['note'],
+        if d.get('trial_handoff'):
+            extra.update(trial_handoff=d['trial_handoff'],trial_handoff_current=handoff_current)
+            if 'trial_decision_archive' in d:
+                extra['trial_decision_archive_sha256']=d['trial_decision_archive']['sha256']
+        return dict(**extra,id=r['id'],sha256=r['sha256'],event_sha256=h['sha256']if h else'',created_at=r['created_at'],target=d['target'],frozen=d['frozen'],note=d['note'],trial_handoff_required=trial_required,
             current=current,connection_current=self.binding(d['target'],d['synthetic'])==d['connection_binding'],missing=missing,status=status,decision=s['decision'],review_note=s['note'],
             external=s['external'],read=read,observation=observation,import_record=import_record,product_record=product_record,differences=differences,history=history,synthetic=d['synthetic'],
+            history_next_before_event_id=cursor,
             last_observation_fresh=fresh,
             external_execution_allowed=False,platform_submission_verified=False,remote_cancel_performed=False,
             correlation_scope='external_task_offer_id_product_id_and_returned_fields_only_not_proof_of_submitted_frozen_payload')
 
-    def get(self,case_id,platform,store_ref,market,request_id=None):
+    def get(self,case_id,platform,store_ref,market,request_id=None,history_before_event_id=None):
+        if history_before_event_id is not None and not request_id:
+            raise ValueError('listing_release_event_not_found')
         plan=self.service.listings.get(case_id,platform,store_ref,market);target=plan['target']
         with self.core.db()as db:rows=db.execute('SELECT id,payload,sha,created FROM org_artifacts WHERE case_id=?AND kind=?ORDER BY created DESC,id DESC LIMIT 10',(case_id,self.kind(target))).fetchall()
         requests=[self.intact(row)for row in rows];selected=self.request(request_id)if request_id else(requests[0]if requests else None)
         if selected and selected['data']['target']!=target:raise ValueError('listing_release_scope_mismatch')
-        return dict(target=target,request=self.public(selected,plan)if selected else None,
-            requests=[dict(id=r['id'],sha256=r['sha256'],created_at=r['created_at'],revision=r['data']['frozen']['revision'],current=r['data']['preview_sha256']==plan['preview_sha256'])for r in requests],
-            current_preview_sha256=plan['preview_sha256'],export_formats=['json','html'],image_preview_supported=True,submission_supported=True,external_execution_allowed=False)
+        handoff=listing_trial_handoff.current(self.service,plan)
+        trial_required=listing_trial_handoff.required(self.service,target)
+        return dict(target=target,request=self.public(selected,plan,handoff,history_before_event_id,trial_required)if selected else None,trial_handoff=handoff,trial_handoff_required=trial_required,
+            requests=[dict(id=r['id'],sha256=r['sha256'],created_at=r['created_at'],revision=r['data']['frozen']['revision'],
+                           current=r['data']['preview_sha256']==plan['preview_sha256'] and self.trial_handoff_matches(r['data'],handoff))for r in requests],
+            current_preview_sha256=plan['preview_sha256'],export_formats=['json','html'],receipt_event_exports=True,trial_decision_exports=True,
+            image_preview_supported=True,submission_supported=True,external_execution_allowed=False)
 
     def summary(self,target,plan):
         head=self.org.artifact(target['case_id'],self.kind(target))
         if not head:return None
         if not head['intact']:raise ValueError('listing_release_integrity_failed')
         r=self.request(head['id']);s=self.state(self.head(r));current=r['data']['preview_sha256']==plan['preview_sha256']
+        if current and r['data'].get('trial_handoff'):
+            current=self.trial_handoff_matches(r['data'],listing_trial_handoff.current(self.service,plan))
         read=s['read']['status']
         if read=='running'and(not self.current or self.current['id']!=s['read']['id']):read='interrupted'
         submission=self.service.listing_submissions.summary(r['id'])
@@ -325,8 +437,62 @@ class ListingReleases:
         if r['sha256']!=expected_request_sha256:raise ValueError('listing_review_request_changed')
         return read(self,r,index)
 
-    def export(self,request_id,expected_event_sha256,format='json'):
-        if format not in ('json','html'):raise ValueError('listing_release_invalid_export_format')
+    def trial_decision(self, request_id, expected_request_sha256):
+        request = self.request(request_id)
+        if request['sha256'] != expected_request_sha256:
+            raise ValueError('listing_review_request_changed')
+        data = request['data']
+        if 'trial_handoff' not in data:
+            raise ValueError('listing_release_trial_decision_not_found')
+        review = data['trial_handoff']['review']
+        archive = data.get('trial_decision_archive')
+        if archive is not None:
+            with self.core.db() as db:
+                file = db.execute('SELECT content FROM listing_trial_decision_files WHERE request_id=?',
+                                  (request_id,)).fetchone()
+            if not file or digest(file[0]) != archive['sha256']:
+                raise ValueError('listing_release_integrity_failed')
+            return {**archive, 'content': file[0], 'archive_status': 'frozen',
+                    'media_type': 'application/json;charset=utf-8', 'external_execution_allowed': False}
+        # Older applications pinned the review but did not store the file.
+        decision = self.service.product_evidence.decision_export(review['case_id'], review['id'])
+        sheet = json.loads(decision['content'])
+        if sheet['basis_status'] != 'frozen' or sheet['review']['sha256'] != review['sha256']:
+            raise ValueError('listing_release_integrity_failed')
+        return {**decision, 'archive_status': 'historical_reconstruction'}
+
+    def export_receipt(self,r,event_id,expected_sha):
+        event=self.event(r,event_id)
+        self.cas(event,expected_sha)
+        data=event['data']
+        if data['action'] not in READ_RESULT_EVENTS:
+            raise ValueError('listing_release_receipt_not_found')
+        detail=data['detail']
+        task=detail['capture_for_task']
+        refs=detail['evidence']
+        sources=[]
+        for ref in refs:
+            source=self.source(r,ref)
+            if source['scope']['task_id']!=task:
+                raise ValueError('listing_release_integrity_failed')
+            sources.append({**ref,**source})
+        observation=None
+        if data['action']=='read_completed':
+            observation=data['state']['observation']
+            if not observation or observation['external_task_id']!=task or observation['evidence']!=refs:
+                raise ValueError('listing_release_integrity_failed')
+        package=dict(schema='commerce-private-listing-readback-receipt-v1',request_id=r['id'],request_sha256=r['sha256'],
+                     target=r['data']['target'],synthetic=r['data']['synthetic'],sku=r['data']['frozen']['payload']['fields']['sku'],
+                     event=dict(id=event['id'],sha256=event['sha256'],at=event['created_at'],action=data['action']),
+                     task_id=task,adopted=detail['adopted'],error=detail['error'],observation=observation,sources=sources,
+                     contains_private_business_data=True,platform_submission_verified=False,external_execution_allowed=False)
+        return dict(filename='listing-readback-'+event_id+'.json',content=json.dumps(package,ensure_ascii=False,indent=2))
+
+    def export(self,request_id,expected_event_sha256,format='json',receipt_event_id=None):
+        if format not in ('json','html') or (receipt_event_id is not None and format!='json'):
+            raise ValueError('listing_release_invalid_export_format')
+        if receipt_event_id is not None:
+            return self.export_receipt(self.request(request_id),receipt_event_id,expected_event_sha256)
         with self.live.config_lock,self.core.atomic():
             r=self.request(request_id);h=self.head(r);self.cas(h,expected_event_sha256)
             value=self.get(**r['data']['target'],request_id=request_id)

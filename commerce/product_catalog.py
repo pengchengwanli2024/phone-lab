@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit,parse_qsl
 from research import canonical, digest
+from product_source_scope import is_ozon_catalog_fact, OZON_CATALOG_STORE
 
 
 def definitions(schema, string):
@@ -71,7 +72,7 @@ class ProductCatalog:
                'label':account['label'] if known_store else None,
                'account_id':account['account_id'] if known_store else None,
                'connection_id':connection,'platform':platform,'market':market,
-               'store_ref':'ozon-live' if known_store else None,
+               'store_ref':OZON_CATALOG_STORE if known_store else None,
                'active':bool(known_store),'identity_verified':False}
         basis=['candidate',case['id']] if candidate else [
             'inventory',connection,platform,market,scope.get('synthetic') is True,
@@ -170,11 +171,16 @@ class ProductCatalog:
                 break
             if offer:break
         price=None;currency=None;source_facts=[];store_facts=[];store_observed=None
+        store=identity['store_identity']
         for entry in facts:
-            doc=self.service.business.source(entry['id'])
-            if not doc.get('fresh') or not doc.get('current'):continue
-            rows=doc['document']['records'];v={r['key']:r['value'] for r in rows}
-            platform_source=doc['document']['origin_ref']=='private-export:ozon-'+case_id
+            doc=self.service.business.source(entry['id'],entry['version'])
+            if not doc.get('fresh'):continue
+            document=doc['document']
+            if store['connection_id'] and case['scope'].get('synthetic') is not True:
+                if document['scope']['store_ref'] not in (None,store['store_ref'],store['connection_id']):
+                    continue
+            v={r['key']:r['value'] for r in document['records']}
+            platform_source=store['active'] and is_ozon_catalog_fact(document,case_id)
             if platform_source:
                 store_observed=doc['document']['observed_at']
                 for key in ('title','description','attributes','category_id','type_id','dimensions','weight','platform_status'):
@@ -224,12 +230,10 @@ class ProductCatalog:
     def _listing(self,query,kind):
         result=[]
         context=self._catalog_context();cases=context['cases']
-        # Request-local metadata only; exact case/platform filtering and current
-        # source/image validation remain in the original workspace reads.
-        sources={mode:self.service.business.listing(mode)['sources'] for mode in {c['scope'].get('synthetic') is True for c in cases}}
+        sources=self.workspace.facts_by_case(cases)
         groups={}
         for case in cases:
-            d=self.get(case['id'],_fact_sources=sources[case['scope'].get('synthetic') is True],_catalog_context=context)
+            d=self.get(case['id'],_fact_sources=sources[case['id']],_catalog_context=context)
             groups.setdefault(d['product_key'],[]).append(d)
         for members in groups.values():
             d=members[0];case=d['case']

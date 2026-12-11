@@ -1,13 +1,16 @@
 #!/bin/bash
 # iPhone helpers that work WITHOUT the developer certificate being trusted
-# (CoreDevice/devicectl path). Tap-level control still needs WDA (see README.md).
+# (CoreDevice/devicectl path). Tap-level control still needs WDA (see watch-trust-and-start-wda.sh).
 # usage: iphone.sh <shot|apps|launch|relaunch|info> [args]
 set -u
-DEV="${IPHONE_UDID:?Set IPHONE_UDID to the target device UDID}"
-XC="${XCRUN:-xcrun}"
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
-SHOTS="${IOS_SHOTS_DIR:-$SELF_DIR/shots}"
+DEV=${IPHONE_UDID:-${IOS_UDID:-}}
+XC=/opt/homebrew/bin/xcrun
+SHOTS=$SELF_DIR/shots
 mkdir -p "$SHOTS"
+if [ -z "$DEV" ]; then
+  DEV="$(python3 "$SELF_DIR/device_udid.py")" || exit 1
+fi
 cmd=${1:-}; shift || true
 case "$cmd" in
   shot)

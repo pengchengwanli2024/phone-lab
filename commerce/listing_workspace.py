@@ -7,6 +7,7 @@ import json
 import re
 from urllib.parse import urlsplit
 from research import canonical, digest
+from product_source_scope import is_ozon_catalog_fact, OZON_CATALOG_STORE
 
 PLATFORMS={'ozon':'Ozon','tiktok':'TikTok Shop','amazon':'Amazon','mercado':'Mercado Libre',
            'temu':'Temu','shopify':'Shopify','woocommerce':'WooCommerce'}
@@ -87,7 +88,17 @@ class ListingWorkspace:
         target=dict(case_id=case_id,platform=platform,store_ref=store_ref,market=market)
         return target,dict(module='product_workspace',form='listing_'+digest(canonical(target))[:32],case_id=case_id)
 
-    def saved_targets(self,case_id,source_sha256,base_sha256=None):
+    def saved_target_case_ids(self):
+        ids=set()
+        with self.core.db() as db:
+            rows=db.execute('SELECT scope FROM form_drafts').fetchall()
+        for (raw_scope,) in rows:
+            scope=json.loads(raw_scope)
+            if scope.get('module')=='product_workspace' and scope.get('form','').startswith('listing_') and scope.get('case_id'):
+                ids.add(scope['case_id'])
+        return ids
+
+    def saved_targets(self,case_id,source_sha256,*,snapshot=None,check_stale=True):
         result=[]
         with self.core.db() as db:
             rows=db.execute('SELECT scope,payload,revision,updated FROM form_drafts').fetchall()
@@ -100,9 +111,12 @@ class ListingWorkspace:
             if not target:continue
             _,expected=self.scope(**target)
             if expected!=scope:raise ValueError('listing_target_binding_changed')
-            if base_sha256 is None and 'field_overrides'in envelope:
-                base_sha256=self.base(self.workspace.get(case_id),target)[2]
-            stale=envelope['source_sha256']!=source_sha256 or bool(base_sha256 and 'field_overrides'in envelope and envelope.get('base_sha256')!=base_sha256)
+            stale=envelope['source_sha256']!=source_sha256 if check_stale else False
+            if check_stale and not stale and 'field_overrides'in envelope:
+                if snapshot is None:
+                    snapshot=self.workspace.get(case_id)
+                stale=(snapshot['source_sha256']!=source_sha256
+                       or envelope.get('base_sha256')!=self.base(snapshot,target)[2])
             result.append({**target,'revision':revision,'saved_at':updated,'stale':stale})
         return sorted(result,key=lambda r:(r['platform'],r['store_ref'],r['market']))
 
@@ -111,20 +125,49 @@ class ListingWorkspace:
         case_id=target['case_id'];platform=target['platform'];store_ref=target['store_ref']
         invalid_source_fields=[]
         fields={k:'' for k in FIELDS};fields.update(quantity=None,image_refs=[])
-        # Cross-platform values remain unverified; attributes belong to the exact
-        # original Ozon target, not every store that happens to share its SKU.
+        case_scope=snapshot['case']['scope']
+        source_market=case_scope.get('market')
+        store_refs={store_ref}
+        if platform==case_scope.get('platform')=='ozon' and target['market']==source_market=='RU':
+            connection=self.service.live.config().get('connection_id')
+            if connection and store_ref in (OZON_CATALOG_STORE,connection):
+                with self.core.db() as db:
+                    binding=db.execute('SELECT connection FROM org_cases WHERE id=?',(case_id,)).fetchone()
+                if binding and binding[0]==connection:
+                    store_refs={OZON_CATALOG_STORE,connection}
+
+        def applies(scope):
+            if scope['subject_ref']!=case_id:
+                return False
+            if scope['store_ref'] is None:
+                return True
+            return (scope['store_ref'] in store_refs and scope['platform']==platform
+                    and (not source_market or source_market==target['market']))
+
+        available_source_ids=set()
         store_attributes=None
         for source in reversed(snapshot['content_sources']):
-            if source.get('fresh') and source.get('current'):
-                fields.update({r['key']:r['value'] for r in source['document']['records'] if r['key'] in FIELDS})
-                if platform=='ozon'and store_ref=='ozon-live'and source['document']['origin_ref']=='private-export:ozon-'+case_id:
-                    values={r['key']:r['value']for r in source['document']['records']}
-                    if values.get('type_id')and values.get('attributes')is not None:
-                        store_attributes={'type_id':int(values['type_id']),'attributes':[
-                            {'id':int(a['id']),'values':[{'dictionary_value_id':int(v['dictionary_value_id']),'value':v['value']}for v in a['values']],
-                             'source_ref':source['id']+':attributes:'+a['id']}for a in values['attributes']if a.get('complex_id','0')=='0']}
+            document=source['document']
+            if not (source.get('fresh') and source.get('current') and applies(document['scope'])):
+                continue
+            available_source_ids.add(source['id'])
+            values={r['key']:r['value'] for r in document['records']}
+            fields.update({key:value for key,value in values.items() if key in FIELDS})
+            if platform=='ozon' and store_ref==OZON_CATALOG_STORE and target['market']=='RU' and is_ozon_catalog_fact(document,case_id):
+                if values.get('type_id') and values.get('attributes') is not None:
+                    store_attributes={'type_id':int(values['type_id']),'attributes':[
+                        {'id':int(a['id']),'values':[{'dictionary_value_id':int(v['dictionary_value_id']),'value':v['value']}for v in a['values']],
+                         'source_ref':source['id']+':attributes:'+a['id']}for a in values['attributes']if a.get('complex_id','0')=='0']}
         draft=snapshot['forms']['content']
-        if draft['payload'] and not draft['stale']:fields.update(draft['payload'].get('fields',{}))
+        if draft['payload'] and not draft['stale']:
+            data=draft['payload']
+            source_id=data.get('source_id')
+            if not source_id or source_id in available_source_ids:
+                frozen=self.service.business.get(data['draft_id'])['draft'] if data.get('draft_id') else None
+                if frozen is None or (
+                    frozen['synthetic']==(snapshot['case']['scope'].get('synthetic') is True) and applies(frozen['scope'])
+                ):
+                    fields.update(data.get('fields',{}))
         blank={k:'' for k in FIELDS};blank.update(quantity=None,image_refs=[])
         payload={'fields':blank,'language':'','fulfillment':'','rules_ref':'','attributes':[]}
         for key,value in fields.items():
@@ -156,8 +199,9 @@ class ListingWorkspace:
         if not envelope:return None,False
         if 'field_overrides'not in envelope:return envelope['data'],True
         case_id=target['case_id']
-        if facts is None:facts=self.workspace.facts(self.workspace.org.case(case_id))
-        snapshot={'source_sha256':source_sha256,'content_sources':[self.service.business.source(item['id'])for item in facts],
+        case=self.workspace.org.case(case_id)
+        if facts is None:facts=self.workspace.facts(case)
+        snapshot={'case':case,'source_sha256':source_sha256,'content_sources':[self.service.business.source(item['id'],item['version'])for item in facts],
             'forms':{'content':self.workspace.checkpoint(case_id,'content',source_sha256)}}
         base,_,base_sha256=self.base(snapshot,target)
         return self.materialized(base,envelope),envelope.get('base_sha256')==base_sha256
@@ -184,7 +228,11 @@ class ListingWorkspace:
         check('identity','目标店铺与国家/市场已填写',bool(target['store_ref'] and target['market']))
         check('content','SKU、标题、描述与类目资料',all(fields.get(k) for k in ('sku','title','description','category_id')))
         check('offer','原币售价与明确数量',bool(fields.get('price') and fields.get('currency') and fields.get('quantity') is not None))
-        check('media','图片链接及原素材交付审阅',bool(fields.get('image_refs')) and snapshot['delivery_review']['status']=='local_review_recorded')
+        delivery=snapshot['delivery_review']
+        reviewed_draft=next((item for item in snapshot['content_drafts'] if item['id']==delivery['draft_id']),None)
+        reviewed_images=reviewed_draft['draft']['content']['fields'].get('image_refs',[]) if reviewed_draft else []
+        check('media','图片链接及原素材交付审阅',bool(fields['image_refs']) and
+              delivery['status']=='local_review_recorded' and fields['image_refs']==reviewed_images)
         check('locale','目标语言与履约方案',bool(payload['language'] and payload['fulfillment']))
         check('rules','平台/站点/类目规则依据',bool(payload['rules_ref']))
         check('attributes','所填属性均带资料依据',all(r['value'] and r['source_ref'] for r in payload['attributes']))
@@ -201,6 +249,14 @@ class ListingWorkspace:
                      source_sha256=snapshot['source_sha256'],saved_source_sha256=envelope['source_sha256'] if envelope else None,
                      revision=saved['revision'],checks=checks,delivery_package_sha256=snapshot['delivery_review']['package_sha256'],
                      delivery_status=snapshot['delivery_review']['status'],invalid_source_fields=invalid_source_fields,platform_schema=platform_schema)
+        review = delivery['latest']
+        if review and review['intact']:
+            body = review['payload']
+            if body['package_sha256'] == delivery['package_sha256'] and body.get('archive', {}).get('schema') == 1:
+                preview['delivery_review_reference'] = {
+                    'review_id': review['id'], 'review_sha256': review['sha256'], 'reviewed_at': review['created_at'],
+                    'package_sha256': body['package_sha256'], 'receipt_id': body['receipt_id'], 'decision': body['decision'],
+                }
         # Keep unsigned historical preparation hashes stable; signed applications
         # additionally freeze the exact scoped owner statement, never execution authority.
         if owner['review_id']:
@@ -211,7 +267,7 @@ class ListingWorkspace:
                 'platforms':PLATFORMS,'stale':stale,'saved_at':saved['saved_at'],
                 'missing':[r['id'] for r in checks if r['status']!='prepared'],
                 'preview_sha256':digest(canonical(preview)),'external_execution_allowed':False,
-                'saved_targets':self.saved_targets(case_id,snapshot['source_sha256'],base_sha256),
+                'saved_targets':self.saved_targets(case_id,snapshot['source_sha256'],snapshot=snapshot),
                 'base_fields':base['fields'],'base_sha256':base_sha256,'base_invalid_fields':base_invalid,
                 'product_draft':{**{key:snapshot['forms']['content'][key] for key in ('revision','stale','source_sha256')},
                                  'has_payload':snapshot['forms']['content']['payload'] is not None},

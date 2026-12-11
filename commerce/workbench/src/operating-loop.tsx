@@ -2,11 +2,25 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from './api';
 import { Badge, Button, Empty, ErrorNotice, Panel } from './ui';
 import { defaultStages, grantLabel, grantState, groupWork, levelName, loopError, outcomeText, ownerName, stageWarnings, workStatus,
-  type LoopGrant, type LoopOutcome, type LoopTarget, type LoopView, type LoopWork } from './operating-loop-state';
+  type LoopGrant, type LoopOutcome, type LoopTarget, type LoopView, type LoopWork, nextStepText} from './operating-loop-state';
 import './operating-loop.css';
 
 interface Choice {target:LoopTarget;name:string;sku?:string}
-interface Draft {choice:string;level:'observe'|'prepare';stages:string[];limit:number}
+interface Draft {choice:string;level:'observe'|'prepare';stages:string[];limit:number;parallel:number;expiry:string}
+
+function localDateTime(epoch?:number|null) {
+  if (!epoch) return '';
+  const value = new Date(epoch * 1000), local = new Date(value.getTime() - value.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+}
+function expiryEpoch(value:string) {
+  if (!value) return null;
+  const parsed = new Date(value).getTime();
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+}
+function expiryText(epoch:number) {
+  return new Date(epoch * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+}
 
 /**
  * Operating loop: grants are explicit, start disabled, and never include a store write,
@@ -15,7 +29,7 @@ interface Draft {choice:string;level:'observe'|'prepare';stages:string[];limit:n
 export function OperatingLoopPanel({ synthetic, active = true, onNavigate }: { synthetic: boolean; active?: boolean; onNavigate?: (tab: 'tasks', taskId?: string) => void }) {
   const [view, setView] = useState<LoopView | null>(null), [choices, setChoices] = useState<Choice[] | null>(null);
   const [loading, setLoading] = useState(false), [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const [editing, setEditing] = useState(false), [draft, setDraft] = useState<Draft>({ choice: '', level: 'observe', stages: [], limit: 3 });
+  const [editing, setEditing] = useState(false), [draft, setDraft] = useState<Draft>({ choice: '', level: 'observe', stages: [], limit: 3, parallel: 1, expiry: '' });
   const version = useRef(0), alive = useRef(true), scope = useRef(synthetic); scope.current = synthetic;
 
   async function load() {
@@ -60,14 +74,28 @@ export function OperatingLoopPanel({ synthetic, active = true, onNavigate }: { s
       if (alive.current) setChoices((value.items || []).filter(item => item?.target?.case_id && item.target.store_ref && item.target.market));
     } catch (failure) { if (alive.current) { setChoices([]); setError(loopError(failure)); } }
   }
+  function chooseTarget(value:string) {
+    const choice = choices?.[Number(value)];
+    const existing = choice ? view?.grants.find(grant => grant.goal === 'launch' && (['case_id', 'platform', 'store_ref', 'market'] as const).every(key => grant.target[key] === choice.target[key])) : null;
+    setDraft(current => choice && existing ? {
+      choice: value, level: existing.level, stages: existing.stages, limit: existing.max_runs_per_day,
+      parallel: existing.max_parallel, expiry: localDateTime(existing.expires_at),
+    } : { ...current, choice: value });
+  }
   function save(event: FormEvent) {
     event.preventDefault();
     const choice = choices?.[Number(draft.choice)];
     if (!choice) { setError('请选择一件已保存上架方案的商品。'); return; }
     if (!draft.stages.length) { setError('请至少选择一个阶段。'); return; }
+    const expiresAt = expiryEpoch(draft.expiry);
+    if (draft.expiry && (expiresAt === null || expiresAt <= Date.now() / 1000)) {
+      setError('有效期必须晚于当前时间；留空表示长期有效。');
+      document.getElementById('loop-expiry')?.focus();
+      return;
+    }
     const existing = view?.grants.find(grant => grant.goal === 'launch' && (['case_id', 'platform', 'store_ref', 'market'] as const).every(key => grant.target[key] === choice.target[key]));
     void run('save', async () => {
-      await api('commerce_operating_loop_grant_save', { target: choice.target, goal: 'launch', stages: draft.stages, level: draft.level, max_runs_per_day: draft.limit, expected_revision: existing?.revision || 0 });
+      await api('commerce_operating_loop_grant_save', { target: choice.target, goal: 'launch', stages: draft.stages, level: draft.level, max_runs_per_day: draft.limit, max_parallel: draft.parallel, ...(expiresAt ? { expires_at: expiresAt } : {}), expected_revision: existing?.revision || 0 });
       if (alive.current) setEditing(false);
       return '授权已保存，仍为未启用。核对范围后再点“启用”。';
     });
@@ -89,7 +117,8 @@ export function OperatingLoopPanel({ synthetic, active = true, onNavigate }: { s
     {!view ? <Empty>{loading ? '正在读取经营回路…' : '经营回路状态未读到，请刷新。'}</Empty> : <>
       {grants.length ? <ul className="r-loop-grants">{grants.map(grant => { const state = grantState(grant); return <li key={grant.id}>
         <div><strong>{grantLabel(grant)}</strong> <Badge tone={state.tone}>{state.label}</Badge><br />
-          <span className="r-footnote">{levelName(grant.level)} · {grant.stages.length} 个阶段 · 每日最多 {grant.max_runs_per_day} 次{grant.halted_reason ? ' · 连续失败后自动停用' : ''}</span></div>
+          <span className="r-footnote">{levelName(grant.level)} · {grant.stages.length} 个阶段 · 每日最多 {grant.max_runs_per_day} 次 · 最多 {grant.max_parallel} 路并行 · {grant.expires_at ? '有效至 ' + expiryText(grant.expires_at) : '长期有效'}{grant.halted_reason ? ' · 连续失败后自动停用' : ''}</span><br />
+          <span className="r-footnote r-loop-next">{nextStepText(grant.next)}</span></div>
         <div className="r-actions">{grant.enabled ? <Button disabled={!!busy} onClick={() => advance(grant)}>立即检查一次</Button> : null}
           <Button primary={!grant.enabled} disabled={!!busy} onClick={() => toggle(grant)}>{grant.enabled ? '停用' : '启用'}</Button></div>
       </li>; })}</ul> : <Empty>还没有开启回路的商品。新建授权后，系统会按该商品的缺项把下一步派给负责岗位。</Empty>}
@@ -112,7 +141,7 @@ export function OperatingLoopPanel({ synthetic, active = true, onNavigate }: { s
       {view.work_truncated ? <p className="r-footnote">仅显示最近 100 项工单。</p> : null}
 
       {editing ? <form className="r-loop-form" onSubmit={save} aria-label="新建或修改回路授权">
-        <label className="ui-field" htmlFor="loop-choice">商品与目标店铺<select id="loop-choice" aria-label="商品与目标店铺" value={draft.choice} disabled={!!busy || !choices} onChange={event => setDraft({ ...draft, choice: event.target.value })}>
+        <label className="ui-field" htmlFor="loop-choice">商品与目标店铺<select id="loop-choice" aria-label="商品与目标店铺" value={draft.choice} disabled={!!busy || !choices} onChange={event => chooseTarget(event.target.value)}>
           <option value="">{choices ? choices.length ? '请选择' : '没有已保存上架方案的商品' : '正在读取…'}</option>
           {(choices || []).map((choice, index) => <option key={index} value={index}>{choice.name || '未命名商品'} · {choice.target.platform} · {choice.target.market}</option>)}</select></label>
         <label className="ui-field" htmlFor="loop-level">自治级别<select id="loop-level" aria-label="自治级别" value={draft.level} disabled={!!busy} onChange={event => setDraft({ ...draft, level: event.target.value as Draft['level'] })}>
@@ -121,8 +150,12 @@ export function OperatingLoopPanel({ synthetic, active = true, onNavigate }: { s
           onChange={event => setDraft({ ...draft, stages: event.target.checked ? [...draft.stages, stage.id] : draft.stages.filter(id => id !== stage.id) })} />
           <span>{stage.name}<small>{ownerName(stage.owner)}{stage.executable ? '' : ' · 只记录缺项'}</small></span></label>)}</div></fieldset>
         {warnings.map((text, index) => <p className="r-footnote" key={index}>{text}</p>)}
-        {draft.level === 'prepare' ? <label className="ui-field" htmlFor="loop-limit">每日最多派发次数<input id="loop-limit" aria-label="每日最多派发次数" type="number" min={1} max={12} value={draft.limit} disabled={!!busy}
-          onChange={event => setDraft({ ...draft, limit: Math.min(12, Math.max(1, Number(event.target.value) || 1)) })} /></label> : null}
+        {draft.level === 'prepare' ? <div className="adoption-grid"><label className="ui-field" htmlFor="loop-limit">每日最多派发次数<input id="loop-limit" aria-label="每日最多派发次数" type="number" min={1} max={12} value={draft.limit} disabled={!!busy}
+          onChange={event => setDraft({ ...draft, limit: Math.min(12, Math.max(1, Number(event.target.value) || 1)) })} /></label><label className="ui-field" htmlFor="loop-parallel">最多并行请求<input id="loop-parallel" aria-label="最多并行请求" type="number" min={1} max={4} value={draft.parallel} disabled={!!busy}
+          onChange={event => setDraft({ ...draft, parallel: Math.min(4, Math.max(1, Number(event.target.value) || 1)) })} /></label></div> : null}
+        <label className="ui-field" htmlFor="loop-expiry">有效期（可选）<input id="loop-expiry" aria-label="有效期（可选）" type="datetime-local" value={draft.expiry} min={localDateTime(Math.floor(Date.now() / 1000) + 60)} disabled={!!busy}
+          onChange={event => setDraft({ ...draft, expiry: event.target.value })} /></label>
+        <p className="r-footnote">留空表示长期有效。到期后停止新的派发，已发出的请求仍可在原工单核对。</p>
         <div className="r-oc-submit"><Button type="submit" primary disabled={!!busy}>{busy === 'save' ? '正在保存…' : '保存授权'}</Button><Button type="button" disabled={!!busy} onClick={() => setEditing(false)}>取消</Button>
           <span className="r-footnote">保存后默认未启用；修改已有授权会先停用它。</span></div>
       </form> : <div className="r-oc-boundary"><span>回路只把已知的下一步派给负责岗位，建议由你决定；发布、采购、付款、广告和客户消息不在其中。</span><Button onClick={() => void openForm()} disabled={!!busy}>新建授权</Button></div>}

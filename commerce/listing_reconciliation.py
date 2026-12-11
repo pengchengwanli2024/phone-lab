@@ -82,16 +82,18 @@ class ListingReconciliation:
             result.append(dict(field=key,prepared=expected,observed=actual,status=state,quantity_basis=row.get('quantity_basis')if key=='quantity'else None))
         return result
 
-    def get(self,case_id,platform,store_ref,market):
-        plan=self.service.listings.get(case_id,platform,store_ref,market);target=plan['target']
+    def get(self,case_id,platform,store_ref,market,_plan=None,_include_choices=True):
+        plan=_plan if _plan is not None else self.service.listings.get(case_id,platform,store_ref,market);target=plan['target']
         observation=self.observation(target,plan['payload']['fields']['sku'],plan['synthetic'])
         differences=self.differences(plan['payload']['fields'],observation)
         binding=dict(target=target,preview_sha256=plan['preview_sha256'],observation=observation,differences=differences)
         comparison_sha=digest(canonical(binding));head=self.org.artifact(case_id,self.kind(target))
         if head and not head['intact']:raise ValueError('listing_review_integrity_failed')
         review=dict(id=head['id'],sha256=head['sha256'],decision=head['payload']['decision'],note=head['payload']['note'],created_at=head['created_at'],current=head['payload']['comparison_sha256']==comparison_sha)if head else None
-        choices=[{k:s[k]for k in ('store_id','platform','market','label')}for s in self.service.platforms.listing()['stores']if s['platform']==platform]
-        if platform=='ozon':choices.append(dict(store_id='ozon-live',platform='ozon',market='RU',label=self.service.live.status()['store_label']))
+        choices=[]
+        if _include_choices:
+            choices=[{k:s[k]for k in ('store_id','platform','market','label')}for s in self.service.platforms.listing()['stores']if s['platform']==platform]
+            if platform=='ozon':choices.append(dict(store_id='ozon-live',platform='ozon',market='RU',label=self.service.live.status()['store_label']))
         return {**binding,'comparison_sha256':comparison_sha,'plan_revision':plan['revision'],'plan_stale':plan['stale'],
             'review':review,'store_choices':choices,'external_execution_allowed':False,'platform_submission_verified':False,
             'quantity_interpretation':'reported_scope_only_not_total_sellable_inventory','synthetic':plan['synthetic']}
@@ -145,16 +147,17 @@ class ListingReconciliation:
         catalog=self.service.store_scopes.selection(store_scope,demo)
         if type(demo)is not bool or type(offset)is not int or offset<0 or type(limit)is not int or not 1<=limit<=50:raise ValueError('listing_directory_invalid_page')
         cases=[c for c in self.workspace.listing()['items']if c['synthetic']==demo];targets=[]
+        saved_case_ids=self.service.listings.saved_target_case_ids()
         for case in cases:
-            source=self.workspace.sources(case['id'])[3]
-            targets.extend(self.service.listings.saved_targets(case['id'],source))
+            if case['id'] not in saved_case_ids:continue
+            targets.extend(self.service.listings.saved_targets(case['id'],'',check_stale=False))
         targets=[target for target in targets if self.service.store_scopes.includes_target(target,store_scope,catalog)]
         targets.sort(key=lambda r:(r['case_id'],r['platform'],r['store_ref'],r['market']))
         items=[]
         for target in targets[offset:offset+limit]:
-            identity={k:target[k]for k in ('case_id','platform','store_ref','market')};plan=self.service.listings.get(**identity);head=self.org.artifact(identity['case_id'],self.kind(identity))
-            comparison=self.get(**identity)
+            identity={k:target[k]for k in ('case_id','platform','store_ref','market')};plan=self.service.listings.get(**identity)
+            comparison=self.get(**identity,_plan=plan,_include_choices=False);rev=comparison['review']
             items.append(dict(target=identity,name=plan['name'],sku=plan['payload']['fields']['sku'],revision=plan['revision'],stale=plan['stale'],missing=plan['missing'],
-                observation_status=comparison['observation']['status'],review_status=head['payload']['decision']if head and comparison['review']['current']else'outdated'if head else'not_reviewed',
+                observation_status=comparison['observation']['status'],review_status=rev['decision']if rev and rev['current']else'outdated'if rev else'not_reviewed',
                 release=self.service.listing_releases.summary(identity,plan)))
         return dict(items=items,total=len(targets),offset=offset,next_offset=offset+limit if offset+limit<len(targets)else None,complete=offset==0 and len(items)==len(targets),external_execution_allowed=False)

@@ -91,7 +91,7 @@ def materialize(payload,metadata,before):
         if before['special_media']:raise ValueError('listing_submission_special_media_not_supported')
     attrs={r['id']:deepcopy(r)for r in before['attributes']}
     attrs.update({r['id']:dict(id=r['id'],complex_id=0,values=deepcopy(r['values']))for r in o['attributes']})
-    item=dict(offer_id=f['sku'],name=f['title'],description_category_id=category,price=str(f['price']),currency_code=f['currency'],images=f['image_refs'],attributes=sorted(attrs.values(),key=lambda r:r['id']),**{k:p[k]for k in ('depth','width','height','dimension_unit','weight','weight_unit','vat')})
+    item=dict(offer_id=f['sku'],name=f['title'],description_category_id=category,type_id=int(identifier(o['type_id'])),price=str(f['price']),currency_code=f['currency'],images=f['image_refs'],attributes=sorted(attrs.values(),key=lambda r:r['id']),**{k:p[k]for k in ('depth','width','height','dimension_unit','weight','weight_unit','vat')})
     if before.get('barcode'):item['barcode']=before['barcode']
     if before.get('old_price')is not None:item['old_price']=before['old_price']
     return dict(items=[item])

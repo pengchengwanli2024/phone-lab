@@ -15,6 +15,7 @@ from manage import backup
 from knowledge_io import read_note
 from test_intel_workspace import feed
 from collection_registry import REGISTRY
+from collection_jobs import save
 
 
 class LocalRuntime(unittest.TestCase):
@@ -23,6 +24,8 @@ class LocalRuntime(unittest.TestCase):
         self.app = Commerce(self.temp.name)
 
     def tearDown(self):
+        self.app.capability_lifecycle.stop()
+        self.app.core.close()
         self.temp.cleanup()
 
     def task(self, kind='report', data=None, key='synthetic'):
@@ -157,6 +160,14 @@ class LocalRuntime(unittest.TestCase):
         self.assertIn('1970',result['last_success'])
         self.assertEqual(set(result['result']),set(REGISTRY))
         self.assertTrue(all(s['status']=='failed' and s['error']=='collection_source_check_failed' for s in result['result'].values()))
+        source=next(source for source in REGISTRY if source!='all')
+        job=next(job for job in self.app.collections.listing()['jobs']
+                 if job['source']==source and job['status']=='failed')
+        job['result']={'status':'failed','completed_sources':[],
+                       'sources':[{'source_id':source,'status':'failed','errors':['duplicate_conflict']}]}
+        with self.app.core.db() as db:save(db,job)
+        specific=self.app.autonomy.status()['public_collection']['result'][source]
+        self.assertEqual((specific['status'],specific['error']),('failed','duplicate_conflict'))
         self.app.autonomy.configure(False)
         self.app.autonomy.tick(2000)
         self.assertEqual(len(self.app.collections.listing()['jobs']),2*len(REGISTRY))

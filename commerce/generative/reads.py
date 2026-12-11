@@ -17,6 +17,10 @@ def listing(service,args):
     data['product']['description_truncated']=len(data['product']['description'])>4000
     data['product']['description']=data['product']['description'][:4000]
     data['product'].update(language=value['payload']['language'],image_count=len(fields['image_refs']))
+    case=service.organization.case(args['case_id'])
+    if case['scope'].get('inventory_type')=='candidate':
+        from product_evidence import selection_status
+        data['selection_review']=selection_status(service.product_evidence.get(args['case_id']))
     data['product']['attributes']=copy.deepcopy(value['payload']['attributes'][:12])
     data['product']['publication']=copy.deepcopy(value['payload'].get('ozon',{}).get('publication'))
     data['image_binding']=({'target':value['target'],'expected_binding_sha256':owner['binding_sha256'],
@@ -28,7 +32,7 @@ def revalidate(service,observation):
     data=observation['data'];name=observation['tool']
     if name=='commerce_listing_get':
         current=listing(service,data['target'])
-        if current['preview_sha256']!=data['preview_sha256'] or current['image_binding']!=data['image_binding']:
+        if current['preview_sha256']!=data['preview_sha256'] or current['image_binding']!=data['image_binding'] or current.get('selection_review')!=data.get('selection_review'):
             raise ValueError('agent_workspace_evidence_changed')
     elif name=='commerce_skills_readiness':
         current=service.skills.readiness(data['skill_id'])

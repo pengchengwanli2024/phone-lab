@@ -10,6 +10,7 @@ anything and needs no network. The backup's own scope still applies: it is the
 database only, without media, credentials or knowledge.
 """
 from contextlib import closing
+import json
 import os
 import re
 import shutil
@@ -18,6 +19,7 @@ import tempfile
 import time
 
 AUTO = re.compile(r'auto-commerce-\d{10,20}\.sqlite')
+RECEIPT = 'backup-restore.json'
 MANUAL = re.compile(r'commerce-\d{10,20}\.sqlite')
 TABLES = ('tasks', 'org_cases', 'live_snapshots', 'operating_loop_grants')
 
@@ -36,6 +38,35 @@ def _counts(path):
         return {name: db.execute('SELECT count(*) FROM "' + name + '"').fetchone()[0] for name in TABLES if name in names}
 
 
+def record(state, receipt):
+    """Keep the latest drill result in a private file so health can report it."""
+    path = state / RECEIPT
+    payload = {key: receipt.get(key) for key in ('schema', 'status', 'code', 'backup', 'scope', 'checks',
+                                                'row_counts_match', 'copied_bytes', 'seconds', 'service_started',
+                                                'live_state_written', 'network_used')}
+    payload['recorded_at'] = time.time()
+    with tempfile.NamedTemporaryFile(mode='w', dir=state, prefix=RECEIPT+'.', delete=False) as stream:
+        tmp = stream.name
+        try:
+            json.dump(payload, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp): os.unlink(tmp)
+    return payload
+
+
+def last_record(state):
+    path = state / RECEIPT
+    try:
+        if not path.is_file() or path.is_symlink(): return None
+        value = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {'status': 'unreadable'}
+    return value if isinstance(value, dict) else {'status': 'unreadable'}
+
+
 def drill(state, backup=None, timeout_seconds=120):
     """Restore one backup into a temporary state and read from it. Returns a receipt."""
     state = state.resolve()
@@ -45,11 +76,15 @@ def drill(state, backup=None, timeout_seconds=120):
                'checks': [], 'restored_reads': {}, 'row_counts_match': None}
     work = None
     try:
-        source = backup or (backups(state)[0] if backups(state) else None)
+        if backup is None:
+            recorded = backups(state)
+            source = next(iter(recorded), None)
+        else:
+            source = backup
         if source is None:
             receipt.update(status='unavailable', code='no_backup_recorded');return receipt
-        source = source.resolve()
-        if source.is_symlink() or not source.is_file() or not source.is_relative_to(state / 'backups'):
+        if (source.is_symlink() or not source.is_file() or
+                source.resolve().parent != state / 'backups' or (state / 'backups').is_symlink()):
             receipt.update(status='failed', code='backup_path_not_allowed');return receipt
         receipt['backup'] = source.name
         live = _counts(state / 'commerce.sqlite') if (state / 'commerce.sqlite').is_file() else {}

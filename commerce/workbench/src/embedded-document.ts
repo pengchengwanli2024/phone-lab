@@ -21,7 +21,7 @@ function completeBlock(id: string): Promise<void> {
   });
 }
 
-/** The artifact is trusted build output, never user/model HTML. No network load. */
+/** The artifact is trusted build output, never user/model HTML. Browser placeholders load from the authenticated workspace. */
 export function embeddedDocument(packed: string): Promise<string> {
   const existing=documents.get(packed);
   if(existing)return existing;
@@ -33,6 +33,7 @@ export function embeddedDocument(packed: string): Promise<string> {
 /** Browsers fetch the packed document on demand; a host that only got the HTML keeps it inline. */
 async function fetchPayload(identifier:string):Promise<string>{
   const response=await fetch('/workspace/document/'+encodeURIComponent(identifier),{credentials:'same-origin',headers:{accept:'text/plain'}});
+  if(response.status===401)throw Error('embedded_document_session_expired');
   if(!response.ok)throw Error('embedded_document_unavailable');
   const payload=(await response.text()).trim();
   // The endpoint returns base64 of one gzip stream; anything else is not our artifact.
@@ -47,7 +48,10 @@ async function decode(packed: string) {
     // New artifacts release each complete block independently. Older artifacts
     // without completion markers retain the DOMContentLoaded fallback.
     await completeBlock(id);
-    const payload=document.getElementById(id)?.textContent?.trim()||await fetchPayload(identifier);
+    const block = document.getElementById(id);
+    const payload = block?.getAttribute?.('data-commerce-fetch') === '1'
+      ? await fetchPayload(identifier)
+      : block?.textContent?.trim();
     if(!payload)throw Error('embedded_document_missing');
     packed=payload;
   }

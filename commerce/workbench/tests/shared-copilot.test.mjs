@@ -45,8 +45,15 @@ test('another product cannot supply the assistant scope', () => {
 test('integrated destinations retain every old route exactly once, including cost deep links', () => {
   const routes = navigation.flatMap(destination => destination.items);
   assert.equal(destinationFor('listing').id,'workspace'); assert.equal(destinationFor('store-ops').id,'store-ops'); assert.equal(businessModule('listing'),'organization'); assert.equal(businessModule('store-ops'),'orders');
-  assert.equal(navigation.length, 6); assert.equal(new Set(routes).size, routes.length); for(const id of ['overview','workspace','pilots','research','insights','operations','workflow','listing','store-ops','orders','order-imports','products','restock','support','alerts','live','platforms','creative','intelligence','exposure','phones','tasks','organization','agent','skills','models','connections','memory'])assert.ok(routes.includes(id),id);
+  assert.equal(navigation.length, 6); assert.equal(new Set(routes).size, routes.length); for(const id of ['overview','workspace','pilots','research','insights','operations','workflow','listing','store-ops','orders','order-imports','finance','products','restock','support','deliveries','alerts','live','platforms','creative','intelligence','exposure','phones','tasks','organization','agent','skills','models','routing','usage','release','backup','connections','team-access','memory'])assert.ok(routes.includes(id),id);
   assert.equal(destinationFor('order-imports').id, 'store-ops'); assert.equal(businessModule('order-imports'), 'orders');
+  assert.equal(destinationFor('finance').id, 'store-ops'); assert.equal(businessModule('finance'), 'orders');
+  assert.equal(destinationFor('usage').id, 'skills'); assert.equal(businessModule('usage'), 'connections');
+  assert.equal(destinationFor('routing').id, 'skills'); assert.equal(businessModule('routing'), 'connections');
+  assert.equal(destinationFor('release').id, 'skills'); assert.equal(businessModule('release'), 'connections');
+  assert.equal(destinationFor('backup').id, 'skills'); assert.equal(businessModule('backup'), 'connections');
+  assert.equal(destinationFor('team-access').id, 'skills'); assert.equal(businessModule('team-access'), 'connections');
+  assert.equal(destinationFor('deliveries').id, 'store-ops'); assert.equal(businessModule('deliveries'), 'support');
   assert.equal(destinationFor('workflow').id, 'workspace'); assert.equal(businessModule('workflow'), 'organization');
   assert.equal(destinationFor('memory').id, 'skills'); assert.equal(businessModule('memory'), 'connections');
   assert.equal(destinationFor('support').id, 'store-ops'); assert.equal(destinationFor('live').id, 'store-ops');

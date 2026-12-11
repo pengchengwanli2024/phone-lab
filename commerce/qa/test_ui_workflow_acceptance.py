@@ -20,6 +20,7 @@ class ProductDeliveryAcceptance(unittest.TestCase):
         self.app, self.cid = self.fixture.app, self.fixture.cid
 
     def tearDown(self):
+        self.app.listing_submissions.stop()
         self.app.agent_runtime.stop()
         self.app.listing_releases.stop()
         self.fixture.tearDown()
@@ -81,6 +82,20 @@ class ProductDeliveryAcceptance(unittest.TestCase):
         self.assertEqual(self.call('workspace_delivery_get', case_id=self.cid)['status'], 'local_review_recorded')
         return draft, asset
 
+    def test_store_image_change_requires_review_of_the_new_gallery(self):
+        self.prepare_product_delivery()
+        target = dict(case_id=self.cid, platform='ozon', store_ref='ozon-live', market='RU')
+        initial = self.call('listing_get', **target)
+        self.assertTrue(initial['payload']['fields']['image_refs'])
+        self.assertNotIn('media', initial['missing'])
+        payload = initial['payload']
+        payload['fields']['image_refs'] = ['https://example.com/unreviewed-concept.png']
+        changed = self.call('listing_save', **target, payload=payload,
+                            expected_revision=initial['revision'],
+                            expected_source_sha256=initial['source_sha256'])
+        self.assertIn('media', changed['missing'])
+        self.assertEqual(changed['delivery_status'], 'local_review_recorded')
+
     def test_saved_cost_content_bytes_review_and_local_application_keep_one_case(self):
         before = self.call('task_list')['tasks']
         draft, asset = self.prepare_product_delivery()
@@ -125,6 +140,74 @@ class ProductDeliveryAcceptance(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'listing_preview_changed'):
             self.call('listing_export', **target, expected_preview_sha256=saved['preview_sha256'])
         self.assertEqual(self.call('task_list')['tasks'], [])
+
+    def test_one_new_ozon_trial_preserves_its_approvals_through_original_receipt(self):
+        from fixture_listing_submission import install
+
+        synthetic=install(self.app,first_trial=True)
+        case_id=synthetic['case_id']
+        target=dict(case_id=case_id,platform='ozon',store_ref='ozon-live',market='RU')
+        request=self.call('listing_release_get',**target)['request']
+        rid=request['id']
+        trial=request['trial_handoff']
+        owner_review=request['frozen']['owner_review']
+        delivery=request['frozen']['delivery_review_reference']
+        self.assertEqual(trial['target_kind'],'new_candidate')
+        self.assertIsNone(trial['target_product_id'])
+        self.assertEqual(trial['quote']['sha256'],synthetic['quote_sha256'])
+        self.assertEqual(owner_review['status'],'owner_confirmed')
+        self.assertTrue(delivery['receipt_id'])
+        decision_args=dict(request_id=rid,expected_request_sha256=request['sha256'])
+        original_decision=self.call('listing_release_trial_decision',**decision_args)
+
+        self.call('listing_submission_probe',request_id=rid)
+        self.app.listing_submissions.thread.join(5)
+        preview=self.call('listing_submission_get',request_id=rid)
+        self.assertEqual(preview['before']['before']['kind'],'new')
+        self.assertEqual(synthetic['writes'],0)
+        plan=self.call('listing_submission_prepare',request_id=rid,expected_request_sha256=request['sha256'],
+                       expected_before_sha256=preview['before']['sha256'],idempotency_key='first-trial-plan')['plan']
+        self.assertEqual(plan['request_sha256'],request['sha256'])
+        self.assertEqual(plan['body']['items'][0]['offer_id'],synthetic['offer_id'])
+        self.assertNotIn('quantity',plan['body']['items'][0])
+        submit_args=dict(plan_id=plan['id'],expected_event_sha256=plan['event_sha256'],
+                         expected_plan_sha256=plan['sha256'],operator='Synthetic submitter',idempotency_key='first-trial-submit')
+        with self.assertRaisesRegex(ValueError,'listing_submission_confirmation_required'):
+            self.call('listing_submission_submit',**submit_args,confirmed=False)
+        self.call('listing_submission_submit',**submit_args,confirmed=True)
+        self.app.listing_submissions.thread.join(5)
+        sent=self.call('listing_release_get',**target,request_id=rid)['request']
+        self.assertEqual(sent['external']['body_sha256'],plan['body_sha256'])
+        self.assertEqual(synthetic['last_body_sha256'],plan['body_sha256'])
+        self.call('listing_release_refresh',request_id=rid,expected_event_sha256=sent['event_sha256'],
+                  idempotency_key='first-trial-readback')
+        self.app.listing_releases.thread.join(5)
+        received=self.call('listing_release_get',**target,request_id=rid)['request']
+        self.assertTrue(received['observation']['import_confirmed'])
+        self.assertFalse(received['platform_submission_verified'])
+        self.assertEqual(received['product_record']['entity_id'],'30')
+        self.assertEqual(received['product_record']['sku'],synthetic['offer_id'])
+        result=next(event for event in received['history'] if event['action']=='read_completed')
+        receipt_args=dict(request_id=rid,receipt_event_id=result['id'],expected_event_sha256=result['sha256'])
+        original_receipt=self.call('listing_release_export',**receipt_args)
+        self.assertEqual(json.loads(original_receipt['content'])['request_sha256'],request['sha256'])
+        self.assertEqual(received['frozen']['owner_review'],owner_review)
+        self.assertEqual(received['frozen']['delivery_review_reference'],delivery)
+
+        workspace=self.call('workspace_get',case_id=case_id)
+        old_quote=next(row for row in workspace['supply_quotes']['items'] if row['sha256']==synthetic['quote_sha256'])
+        new_quote=self.call('workspace_quote_save',case_id=case_id,quote_id=old_quote['quote_id'],
+                            payload={**old_quote['fields'],'purchase_cost':40,'source_ref':'synthetic:revised-first-trial-quote'},
+                            expected_revision=old_quote['revision'],expected_source_sha256=workspace['source_sha256'],
+                            idempotency_key='revised-first-trial-quote')
+        self.call('workspace_quote_select',case_id=case_id,quote_id=new_quote['quote_id'],expected_quote_sha256=new_quote['sha256'],
+                  expected_source_sha256=self.call('workspace_get',case_id=case_id)['source_sha256'],idempotency_key='reselect-first-trial-quote')
+        historical=self.call('listing_release_get',**target,request_id=rid)['request']
+        self.assertFalse(historical['current'])
+        self.assertEqual(historical['trial_handoff'],trial)
+        self.assertEqual(self.call('listing_release_trial_decision',**decision_args),original_decision)
+        self.assertEqual(self.call('listing_release_export',**receipt_args),original_receipt)
+        self.assertEqual(synthetic['writes'],1)
 
 
 class OrderSupportAcceptance(unittest.TestCase):

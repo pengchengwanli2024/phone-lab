@@ -14,7 +14,13 @@ window.CommerceBusiness=({api,esc,toast,repaint,modal,closeModal,isActive})=>{
  const active=()=>isActive();
  function download(filename,content){const url=URL.createObjectURL(new Blob([content],{type:'application/json;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
  async function write(tool,args){const signature=tool+JSON.stringify(args);let key=state.writeKeys.get(signature);if(!key){key=crypto.randomUUID();state.writeKeys.set(signature,key)}const result=await api(tool,{...args,idempotency_key:key});state.writeKeys.delete(signature);return result}
- async function refresh(generation=state.generation){const board=await api('commerce_business_list',{synthetic:state.synthetic});if(generation!==state.generation)return;const draftId=state.draft?.id,draft=draftId?await api('commerce_business_get',{draft_id:draftId}):null;if(generation!==state.generation)return;state.board=board;state.selected=new Set([...state.selected].filter(id=>board.sources.some(s=>s.id===id)));if(draftId===state.draft?.id)state.draft=draft}
+ async function refresh(generation=state.generation){
+  const args={synthetic:state.synthetic};
+  if(state.orderContext)args.order_source_scope=orderSupport.businessScope(state.orderContext);
+  const board=await api('commerce_business_list',args);if(generation!==state.generation)return;
+  const draftId=state.draft?.id,draft=draftId?await api('commerce_business_get',{draft_id:draftId}):null;if(generation!==state.generation)return;
+  state.board=board;state.selected=new Set([...state.selected].filter(id=>board.sources.some(s=>s.id===id)));if(draftId===state.draft?.id)state.draft=draft
+ }
  async function enter(page){cancelEditor();if(page!=='support')state.orderContext=null;if(state.page!==page){state.page=page;state.selected.clear();state.draft=null;state.sourceScope='';state.sourceQuery='';state.sourceKind=page==='support'?'conversation':'reviews';state.sourceLimit=8}const generation=++state.generation;state.error='';try{await refresh(generation)}catch(e){if(generation===state.generation)state.error=message(e)}if(generation===state.generation&&active())repaint()}
  state.sourceQuery='';state.sourceScope='';state.sourceKind='reviews';state.sourceLimit=8;
  const scopeKey=value=>JSON.stringify([value.platform,value.store_ref??null,value.subject_ref]);

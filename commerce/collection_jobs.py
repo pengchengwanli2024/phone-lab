@@ -61,13 +61,37 @@ class CollectionJobs:
         self.directory.chmod(0o700)
         with core.db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS collection_jobs (id TEXT PRIMARY KEY, idem TEXT UNIQUE NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL, attempt INTEGER NOT NULL, document TEXT NOT NULL, owner TEXT, heartbeat REAL)')
-            db.execute('CREATE TABLE IF NOT EXISTS collection_alerts (id TEXT PRIMARY KEY, job_id TEXT, attempt INTEGER, code TEXT, status TEXT, created_at REAL, UNIQUE(job_id,attempt,code))')
+            db.execute('CREATE TABLE IF NOT EXISTS collection_alerts (id TEXT PRIMARY KEY, job_id TEXT, attempt INTEGER, code TEXT, status TEXT, created_at REAL, source TEXT, UNIQUE(job_id,attempt,code))')
+            columns={row[1] for row in db.execute('PRAGMA table_info(collection_alerts)')}
+            if 'source' not in columns:
+                db.execute('ALTER TABLE collection_alerts ADD COLUMN source TEXT')
+            for job_id,payload in db.execute('SELECT id,document FROM collection_jobs'):
+                try:source=json.loads(payload).get('source')
+                except (TypeError,ValueError):continue
+                if isinstance(source,str):
+                    db.execute('UPDATE collection_alerts SET source=? WHERE job_id=? AND source IS NULL',(source,job_id))
         self.capacity=EvidenceCapacity(core,self.state)
 
     @staticmethod
     def alert(db,value):
         if value['status'] in ('failed','interrupted'):
-            db.execute('INSERT OR IGNORE INTO collection_alerts VALUES (?,?,?,?,?,?)',(uuid.uuid4().hex,value['id'],value['attempt'],value.get('error') or 'collection_failed','open',time.time()))
+            code=value.get('error') or 'collection_failed';created=time.time()
+            prior=db.execute("SELECT id FROM collection_alerts WHERE status='open' AND source=? AND code=? ORDER BY created_at DESC LIMIT 1",
+                             (value.get('source'),code)).fetchone()
+            if prior:
+                db.execute("UPDATE collection_alerts SET job_id=?,attempt=?,created_at=? WHERE id=?",
+                           (value['id'],value['attempt'],created,prior[0]))
+            else:
+                db.execute('INSERT OR IGNORE INTO collection_alerts VALUES (?,?,?,?,?,?,?)',
+                           (uuid.uuid4().hex,value['id'],value['attempt'],code,'open',created,value.get('source')))
+
+    @staticmethod
+    def resolve(db,value):
+        if value['status']!='succeeded':return
+        sources=(value.get('result') or {}).get('completed_sources') or []
+        for source in sources:
+            if isinstance(source,str):
+                db.execute("UPDATE collection_alerts SET status='resolved' WHERE source=? AND status IN ('open','acknowledged')",(source,))
 
     def acknowledge(self,alert_id):
         with self.core.db() as db:
@@ -133,7 +157,16 @@ class CollectionJobs:
             latest=relevant[-1] if relevant else None
             successes=[j['finished_at'] for j in relevant if j['status']=='succeeded' and j.get('finished_at') and (j['source']==source or source in (j.get('result') or {}).get('completed_sources',[]))]
             started=[j['started_at'] for j in relevant if j.get('started_at') is not None]
-            sources[source]={'status':latest['status'] if latest else 'not_collected','error':latest.get('error') if latest else None,
+            entry=None
+            if latest:
+                entry=next((row for row in (latest.get('result') or {}).get('sources',[])
+                            if isinstance(row,dict) and row.get('source_id')==source),None)
+            status=entry.get('status') if entry else latest['status'] if latest else 'not_collected'
+            errors=entry.get('errors',[]) if entry and isinstance(entry.get('errors'),list) else []
+            error=None if status in ('succeeded','verified','ok') else (
+                errors[0] if errors else entry.get('error') if entry else latest.get('error') if latest else None)
+            sources[source]={'status':status,'error':error,
+                             'errors':errors,
                              'job_id':latest['id'] if latest else None,'last_success':max(successes) if successes else None,
                              'last_attempt':max(started) if started else None,'next_due':max(started)+interval if started else at}
         attempts=[s['last_attempt'] for s in sources.values() if s['last_attempt'] is not None]
@@ -151,11 +184,19 @@ class CollectionJobs:
     def listing(self):
         with self.core.db() as db:
             jobs = [json.loads(row[0]) for row in db.execute('SELECT document FROM collection_jobs ORDER BY rowid DESC LIMIT 50')]
-            alerts=[dict(zip(('id','job_id','attempt','code','status','created_at'),row)) for row in db.execute('SELECT * FROM collection_alerts ORDER BY created_at DESC LIMIT 50')]
+            raw=[dict(zip(('id','job_id','attempt','code','status','created_at','source'),row))
+                 for row in db.execute('SELECT id,job_id,attempt,code,status,created_at,source FROM collection_alerts ORDER BY created_at DESC LIMIT 50')]
+        alerts=[];seen=set()
+        for alert in raw:
+            if alert['status']=='open':
+                key=(alert['source'],alert['code']) if alert['source'] else (alert['job_id'],alert['code'])
+                if key in seen:continue
+                seen.add(key)
+            alerts.append(alert)
         return {'jobs': jobs, 'concurrency': 1, 'max_queued': 20,
                 'capacity':self.capacity.status(),
                 'endurance':self.endurance_status(),
-                'alerts':alerts,'cooldown_seconds':90,'private_evidence_limit_bytes':200_000_000,
+                'alerts':alerts,'cooldown_seconds':90,'private_evidence_limit_bytes':self.capacity.limit,
                 'cancellation_scope': 'remaining_work_only_completed_source_snapshots_are_retained'}
 
     def endurance_status(self):
@@ -279,6 +320,7 @@ class CollectionJobs:
                 current['result'] = result or {'status':'failed'}
                 save(db, current)
                 self.alert(db,current)
+                self.resolve(db,current)
         return True
 
     def start(self, recover=False):

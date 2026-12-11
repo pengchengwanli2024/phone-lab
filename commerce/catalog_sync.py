@@ -7,6 +7,7 @@ import uuid
 from decimal import Decimal, InvalidOperation
 from research import canonical, digest
 from product_catalog import public_url
+from product_source_scope import ozon_catalog_origin, ozon_catalog_scope
 from listing_release_reads import identifier
 import ozon_reader
 
@@ -174,10 +175,11 @@ class CatalogSync:
                 cases=[c for c in self.service.organization.cases()if c['scope'].get('product_id')in expected and not c['scope'].get('synthetic')and c['scope'].get('sku')==expected[c['scope']['product_id']]]
                 if job['case_id']:cases=[c for c in cases if c['id']==job['case_id']]
                 for case in cases:
-                    key=case['scope']['product_id'];values=dict(records[key]);origin='private-export:ozon-'+case['id']
-                    existing=[s for s in self.service.business.listing(False)['sources']if s['scope']['subject_ref']==case['id']and self.service.business.source(s['id'])['document']['origin_ref']==origin]
+                    key=case['scope']['product_id'];values=dict(records[key])
+                    scope=ozon_catalog_scope(case['id']);origin=ozon_catalog_origin(case['id'])
+                    existing=self.service.business.source_summaries(False,scope=scope,kinds=('facts',),origin_ref=origin)
                     if len(existing)>1:raise ValueError('catalog_sync_source_ambiguous')
-                    prior=self.service.business.source(existing[0]['id'])if existing else None
+                    prior=self.service.business.source(existing[0]['id'],existing[0]['version'])if existing else None
                     # A list refresh must not erase a previously collected description.
                     until=now+timedelta(hours=6)
                     if 'description'not in values and prior and prior['fresh']:
@@ -187,7 +189,7 @@ class CatalogSync:
                             values['retained_description_ref']={k:prior[k]for k in ('id','version','sha256')}
                             until=min(until,datetime.fromisoformat(prior['document']['valid_until']))
                     values['ozon_api_evidence']={'product_id':key,'response_sha256':evidence,'independently_verified':False}
-                    doc=dict(schema='commerce-business-source-v1',kind='facts',scope={'platform':'ozon','store_ref':'ozon-live','subject_ref':case['id']},
+                    doc=dict(schema='commerce-business-source-v1',kind='facts',scope=scope,
                         label='Ozon 商品资料 · 平台返回待核实',origin_ref=origin,observed_at=now.isoformat(),valid_until=until.isoformat(),synthetic=False,
                         records=[{'key':k,'value':v}for k,v in sorted(values.items())])
                     # Observation hashes changing alone must not invalidate edited drafts.

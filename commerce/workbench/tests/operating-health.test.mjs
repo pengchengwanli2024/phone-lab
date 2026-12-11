@@ -17,10 +17,13 @@ test('only a check needing attention offers a known destination',()=>{
   assert.equal(checkAction(check('a','ok','tasks')),null);
   assert.deepEqual(checkAction(check('a','warning','tasks')),{tab:'tasks',label:'去任务中心'});
   assert.deepEqual(checkAction(check('a','unknown','platforms')),{tab:'platforms',label:'查看店铺数据'});
+  assert.deepEqual(checkAction(check('a','warning','intelligence')),{tab:'intelligence',label:'查看采集与情报'});
   assert.equal(checkAction(check('a','critical','somewhere_else')),null);
 });
 test('summary counts open and unread checks and states the local-machine dependency',()=>{
   const base={status:'ok',checked_at:1,auto_backup:false,auto_backup_count:0};
+  for(const status of ['unknown','new_state']) assert.equal(healthSummary({...base,checks:[check('a',status)]}),'1 项未读到 · 依赖本机保持登录和不休眠');
+  assert.match(healthSummary({...base,checks:[]}),/暂无检查结果/);
   assert.equal(healthSummary({...base,checks:[check('a','ok')]}),'各项检查正常 · 依赖本机保持登录和不休眠');
   assert.equal(healthSummary({...base,checks:[check('a','critical'),check('b','warning'),check('c','unknown'),check('d','ok')]}),'2 项需要处理 · 1 项未读到 · 依赖本机保持登录和不休眠');
 });

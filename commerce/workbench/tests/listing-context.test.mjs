@@ -25,8 +25,12 @@ function harness(){
   api:(name,args)=>new Promise((resolve,reject)=>requests.push({name,args,resolve,reject})),
  };c.exports=c.module.exports;vm.runInNewContext(compiled,c);
  const render=(next={},runEffects=true)=>{Object.assign(props,next);cursor=0;tree=c.module.exports.ListingContext(props);if(runEffects)while(effects.length)effects.shift()();return tree;};
- const settle=async()=>{for(let n=0;n<4;n++)await new Promise(setImmediate);render();};
- return {render,settle,requests,canonical,props,get tree(){return tree;}};
+ // The harness drives the real component through microtasks. Under a fully parallel
+ // suite the event loop is busier, so settle until the request queue stops shrinking
+ // instead of assuming a fixed number of turns.
+ const settle=async()=>{let idle=0;for(let n=0;n<64&&idle<4;n++){const before=requests.length;await new Promise(setImmediate);render();idle=requests.length===before&&effects.length===0?idle+1:0;}};
+ const waitFor=async(check)=>{for(let n=0;n<64;n++){await settle();if(check())return true;}return false;};
+ return {render,settle,waitFor,requests,canonical,props,get tree(){return tree;}};
 }
 test('identity distinguishes raw title, product draft and store proposal without claiming verified facts',()=>{
  const h=harness();h.render({productDraft:{revision:3,stale:false,has_payload:true,source_sha256:'sha-case-A'}});
@@ -34,33 +38,33 @@ test('identity distinguishes raw title, product draft and store proposal without
  assert.equal(h.requests[0].args.image_id,'raw-case-A');assert.equal(h.requests[0].args.index,1);
 });
 test('late original-image completion cannot replace the next product or flash the preceding picture',async()=>{
- const h=harness();h.render();h.requests[0].resolve(imageValue('old'));await h.settle();assert.equal(nodes(h.tree,n=>n.type==='img').length,1);
+ const h=harness();h.render();h.requests[0].resolve(imageValue('old'));await h.waitFor(()=>nodes(h.tree,n=>n.type==='img').length===1);assert.equal(nodes(h.tree,n=>n.type==='img').length,1);
  const next=catalog('case-B');h.render({catalog:next,name:'B',target:{...target,case_id:'case-B'},selected:{...target,case_id:'case-B'},sourceSha:next.source_sha256},false);
- assert.equal(nodes(h.tree,n=>n.type==='img').length,0);h.render();h.requests[1].resolve(imageValue('new'));await h.settle();assert.equal(nodes(h.tree,n=>n.type==='img')[0].props.src,'data:image/png;base64,bmV3');
+ assert.equal(nodes(h.tree,n=>n.type==='img').length,0);h.render();h.requests[1].resolve(imageValue('new'));await h.waitFor(()=>nodes(h.tree,n=>n.type==='img').length===1);assert.equal(nodes(h.tree,n=>n.type==='img')[0].props.src,'data:image/png;base64,bmV3');
 });
 test('catalog and listing source mismatch suppress original values and image reads',()=>{
  const h=harness();h.render({sourceSha:'other-sha'});assert.equal(h.requests.length,0);assert.equal(nodes(h.tree,n=>n.type==='img').length,0);assert.doesNotMatch(text(h.tree),/Raw title/);assert.match(text(h.tree),/原资料版本与当前方案不一致/);
 });
 test('a slower prior product response cannot overwrite a completed next-product original',async()=>{
  const h=harness();h.render();const next=catalog('case-B');h.render({catalog:next,name:'B',target:{...target,case_id:'case-B'},selected:{...target,case_id:'case-B'},sourceSha:next.source_sha256});
- h.requests[1].resolve(imageValue('new'));await h.settle();h.requests[0].resolve(imageValue('old'));await h.settle();assert.equal(nodes(h.tree,n=>n.type==='img')[0].props.src,'data:image/png;base64,bmV3');
+ h.requests[1].resolve(imageValue('new'));await h.waitFor(()=>nodes(h.tree,n=>n.type==='img')[0]?.props.src==='data:image/png;base64,bmV3');h.requests[0].resolve(imageValue('old'));await h.settle();assert.equal(nodes(h.tree,n=>n.type==='img')[0].props.src,'data:image/png;base64,bmV3');
 });
 test('an alias uses an explicit canonical action and never moves the current target automatically',()=>{
  const h=harness(),aliased={...catalog('case-A'),primary_case_id:'primary',case_ids:['primary','case-A'],case:{scope:{inventory_type:'rfbs'}}};h.render({catalog:aliased});
  assert.equal(h.canonical.length,0);const action=nodes(h.tree,n=>n.type==='button'&&text(n)==='读取该商品的规范上架资料')[0];assert.ok(action);action.props.onClick();assert.equal(h.canonical[0].case_id,'primary');assert.equal(h.canonical[0].store_ref,'store-A');assert.match(text(h.tree),/旧方案和执行记录保持在原工作项/);
 });
 test('failed and unsupported image data remain explicit and can be retried without adopting an AI picture',async()=>{
- const h=harness();h.render();h.requests[0].resolve({mime:'text/html',content_base64:'not-an-image'});await h.settle();assert.equal(nodes(h.tree,n=>n.type==='img').length,0);assert.match(text(h.tree),/原图未读到/);const retry=nodes(h.tree,n=>n.type==='button'&&text(n)==='重试原图')[0];retry.props.onClick();h.render();assert.equal(h.requests.length,2);assert.equal(h.requests[1].args.image_id,'raw-case-A');
+ const h=harness();h.render();h.requests[0].resolve({mime:'text/html',content_base64:'not-an-image'});await h.waitFor(()=>/原图未读到/.test(text(h.tree)));assert.equal(nodes(h.tree,n=>n.type==='img').length,0);assert.match(text(h.tree),/原图未读到/);const retry=nodes(h.tree,n=>n.type==='button'&&text(n)==='重试原图')[0];retry.props.onClick();h.render();assert.equal(h.requests.length,2);assert.equal(h.requests[1].args.image_id,'raw-case-A');
 });
 test('an unknown catalog never receives the store-product category badge',()=>{
  const h=harness();h.render({catalog:null});assert.match(text(h.tree),/身份资料未读到/);assert.doesNotMatch(text(h.tree),/店铺商品 · 按来源记录/);
 });
 test('incorrect whole-file hashes reject image data before display',async()=>{
- const h=harness();h.render();h.requests[0].resolve({...imageValue('wrong'),sha256:'0'.repeat(64)});await h.settle();assert.equal(nodes(h.tree,n=>n.type==='img').length,0);assert.match(text(h.tree),/原图未读到/);
+ const h=harness();h.render();h.requests[0].resolve({...imageValue('wrong'),sha256:'0'.repeat(64)});await h.waitFor(()=>/原图未读到/.test(text(h.tree)));assert.equal(nodes(h.tree,n=>n.type==='img').length,0);assert.match(text(h.tree),/原图未读到/);
 });
 test('candidate reference image uses scoped original API and identifies competitor ownership without importing its claims',async()=>{
  const h=harness(),candidate={...catalog('case-A'),kind:'candidate',fields:[],images:[{id:'reference',origin:'product_evidence',source_kind:'competitor',role:'original',reference_only:true,case_id:'case-A',entry_id:'entry',entry_sha256:'a'.repeat(64),image_index:0,media_id:'media',sha256:'b'.repeat(64),width:1000,height:1000}]};
- h.render({catalog:candidate});assert.equal(h.requests[0].args.image_id,'reference');h.requests[0].resolve(imageValue('reference'));await h.settle();
+ h.render({catalog:candidate});assert.equal(h.requests[0].args.image_id,'reference');h.requests[0].resolve(imageValue('reference'));await h.waitFor(()=>nodes(h.tree,n=>n.type==='img').length===1);
  assert.match(nodes(h.tree,n=>n.type==='img')[0].props.alt,/竞品参考图，非自有实物/);assert.match(text(h.tree),/不可直接作上架主图/);assert.doesNotMatch(text(h.tree),/Raw title/);
 });
 test('small supplier reference visibly remains a thumbnail and cannot become a generation basis',()=>{

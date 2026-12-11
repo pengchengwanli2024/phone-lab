@@ -32,6 +32,30 @@ class CopilotCapabilities:
     def _registry(self):
         rows=[dict(id='mcp:commerce',kind='mcp',name='共享电商 MCP',description='使用当前业务范围内的共享只读工具。',status='available',selectable=True,selection_effect='scoped_read_tools',version='1'),
               dict(id='tool:public-web',kind='tool',name='公开网页检索',description='检索公开资料并读取来源正文；来源仍需核对。',status='registered',selectable=True,selection_effect='existing_public_reads',version='1')]
+        try:
+            routing=self.service.host_execution.routing_get()
+        except (AttributeError,ValueError):
+            routing=None
+        if routing:
+            names={'dsh':'Harness','hermes':'Hermes','codex':'Codex'}
+            for host in routing['hosts']:
+                registered=bool(host.get('project_registered'))
+                available=bool(host.get('available'))
+                eligible=bool(host.get('eligible'))
+                status='available' if registered and eligible else 'installed_not_connected' if available and not registered else 'not_connected' if registered else 'not_detected'
+                rows.append(dict(
+                    id='executor:'+host['id'],
+                    kind='executor',
+                    name=names[host['id']]+' 执行端',
+                    description='项目已登记的执行端；健康与可用状态仅说明当前路线，不授予模型、工具或外部执行权限。',
+                    status=status,
+                    selectable=False,
+                    selection_effect='execution_entry_only',
+                    version=host.get('route_sha256') or 'unregistered',
+                    project_registered=registered,
+                    health_available=available,
+                    eligible=eligible,
+                ))
         for item in self.service.media_plugins.catalog()['connections']:
             provider=item['provider'];ready=item.get('status')=='available_to_host'
             rows.append(dict(id='plugin:'+provider,kind='plugin',name={'lovart':'Lovart','heygen':'HeyGen'}.get(provider,provider),description='在已连接的宿主中继续制作；本轮选择只保留插件偏好。',status='host_only' if ready else 'needs_setup',selectable=ready,selection_effect='host_preference_only',version=str(item.get('revision',0))))
@@ -67,6 +91,52 @@ class CopilotCapabilities:
                 else:
                     clipped=source['skill_text'].encode()[:min(6000,method_budget)].decode('utf8',errors='ignore')
                     row.update(method_text=clipped,method_truncated=clipped!=source['skill_text'],instructions_are_untrusted_data=True,source_sha256=source['source_sha256'])
+                    contract=source.get('draft_contract') or {}
+                    adapter=source.get('adapter') or {}
+                    if contract:
+                        inputs=[
+                            item for item in contract.get('source_requirements',[])
+                            if item.get('kind')=='inputs'
+                        ][:5]
+                        row.update(
+                            input_contract=dict(
+                                kind='evidence_bound_draft',
+                                required_scope=contract.get('required_scope',[])[:20],
+                                minimum_fact_count=contract.get('minimum_fact_count'),
+                                input_requirements=[{
+                                    'id':item.get('id'),
+                                    'text':str(item.get('text',''))[:500],
+                                } for item in inputs],
+                            ),
+                            output_contract=dict(
+                                kind='structured_sections',
+                                sections=contract.get('sections',[])[:20],
+                                acceptance=contract.get('acceptance',[])[:20],
+                            ),
+                            validation=dict(
+                                contract_sha256=contract.get('sha256'),
+                                source_sha256=contract.get('source_sha256'),
+                                review_status=contract.get('source_requirement_review'),
+                                model_scope=contract.get('model_scope'),
+                                platform_operations_enabled=False,
+                            ),
+                        )
+                    else:
+                        row.update(
+                            input_contract=dict(
+                                kind='offline_json' if adapter else 'source_reference',
+                                input_flag=bool(adapter.get('input_flag')),
+                            ),
+                            output_contract=dict(
+                                kind='offline_adapter' if adapter else 'method_reference',
+                                adapter_version=adapter.get('version'),
+                            ),
+                            validation=dict(
+                                script_sha256=adapter.get('script_sha256'),
+                                source_sha256=source.get('source_sha256'),
+                                external_execution_available=False,
+                            ),
+                        )
             elif ident=='mcp:commerce':
                 from .reads import menu
                 row['tools']=[item['tool'] for item in menu(context)]

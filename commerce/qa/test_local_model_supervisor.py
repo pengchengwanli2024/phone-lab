@@ -6,8 +6,8 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import unittest
 from unittest.mock import patch
 
@@ -145,6 +145,27 @@ class LocalSupervisorTests(unittest.TestCase):
             self.assertEqual(self.supervisor().ensure()['status'], 'ready_reused');self.assertFalse(launch.called)
         blob.write_bytes(b'NOT_A_GGUF_MODEL')
         with self.assertRaises(ValueError):self.supervisor().ensure()
+
+    def test_watch_survives_configuration_errors_backs_off_and_only_logs_changes(self):
+        outcomes = [ValueError('synthetic bad config'), SimpleNamespace(ensure=lambda: {
+            'status': 'ready_reused', 'enabled': True, 'config_sha256': 'a' * 64,
+        })]
+        def ensure():
+            value = outcomes.pop(0)
+            if isinstance(value, Exception):
+                raise value
+            return value.ensure()
+        supervisor = SimpleNamespace(ensure=ensure)
+        delays = [];messages=[]
+        class Stop(Exception):pass
+        def wait(seconds):
+            delays.append(seconds)
+            if len(delays) == 2:raise Stop()
+        with self.assertRaises(Stop):
+            self.module.watch(supervisor, sleep=wait, emit=messages.append)
+        self.assertEqual(delays, [self.module.WATCH_ERROR_INTERVAL_SECONDS, self.module.WATCH_INTERVAL_SECONDS])
+        self.assertEqual([json.loads(value)['status'] for value in messages],
+                         ['configuration_or_supervision_error', 'ready_reused'])
 
 
 if __name__ == '__main__':unittest.main()

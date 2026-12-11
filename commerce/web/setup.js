@@ -2,7 +2,8 @@
   const UI=window.CommerceUI,esc=UI.escape;
   let state=null,busy=false,testResult=null,poll=null;
   const labels={live_review_snapshot_stale:'观测已过期，请重新同步并核对当前样本。',live_review_snapshot_changed:'快照已变化，你的输入保留；请刷新并重新核对。',live_orders_window_changed_sync_first:'订单窗口已变化，请重新同步再确认范围。',review_orders_scope_first:'请先把订单样本与 OGL 后台核对，并确认读取范围。',fetch_orders_before_scope_review:'请先拉取一次真实订单。',ozon_auth_or_permission:'Ozon 身份验证或权限不足，请核对 Client ID、API Key 及只读角色。',ozon_rate_limited:'Ozon 限流，请稍后再试。',ozon_network_error:'暂时无法连接 Ozon，请检查本机网络。',unexpected_orders_schema:'订单返回结构与当前解析器不同，已停止更新，需要核对接口样本。',unexpected_stock_schema:'库存返回结构与当前解析器不同，已停止更新，需要核对接口样本。',missing_pagination_flag:'订单分页标记缺失，未将部分数据视为完整快照。',missing_pagination_cursor:'库存分页游标缺失，未更新有效快照。',pagination_not_progressing:'分页游标没有前进，已保留上次有效数据。',select_fulfillment_modes:'请至少选择一种实际履约方式。',invalid_client_id:'请填写 Seller API 页面显示的数字 Client ID。',invalid_ozon_api_key:'请填写 API Key；已保存时可留空保留。',review_live_stock_before_confirming_basis:'请先拉取真实库存，再核对可售口径。',verify_feishu_test_and_confirm_receipt_first:'请先发送测试，并确认目标群确实收到了消息。',complete_manual_sync_first:'请先完成一次手动同步。',establish_orders_baseline_first:'请先完成订单初始同步。',configure_feishu_target_first:'请先填写飞书群标签与 Webhook。',invalid_feishu_webhook:'请填写目标群自定义机器人的完整飞书 Webhook 地址。',configure_ozon_first:'请先保存 Ozon 的履约方式和只读凭据。'};
-  const message=error=>labels[error]||'操作未完成：'+error;
+  const readLabels={orders:'订单',stock:'库存',sales:'销量'};
+  const message=error=>error==='auth_retry_backoff'?'自动同步暂缓，等待权限复查。':labels[error]||'操作未完成：'+error;
   const button=(label,action,primary=false,disabled=false)=>UI.button({label,variant:primary?'primary':'secondary',attrs:{'data-setup-action':action,disabled}});
   const field=(id,label,type='text',value='',placeholder='')=>UI.field(label,UI.input({id,type,value,placeholder,autocomplete:type==='password'?'new-password':'off'}));
   const number=(id,label,value,min,max)=>UI.field(label,UI.input({id,type:'number',value,min,max,step:1}));
@@ -14,7 +15,9 @@
     if(!state)return;
     const credentials=state.credentials_present;
     const job=state.last_job;
-    const progress=job?`<p class="muted">最近同步：${esc(job.status)}${job.finished?' · '+esc(job.finished):''}</p>${job.result?Object.entries(job.result).map(([kind,value])=>UI.alert(`${kind==='orders'?'订单':'库存'}：${value.status==='success'?'完成，'+value.count+' 条'+(value.baseline_only?'；本次仅建立初始基线':''):message(value.code||value.status)}`,value.status==='success'?'info':'danger')).join(''):''}`:'';
+    const retry=state.sync_enabled?Object.entries(state.automatic_auth_retry||{}).map(([kind,value])=>`${readLabels[kind]}（${Math.ceil(value.retry_after_seconds/60)} 分钟内）`):[];
+    const retryStatus=retry.length?UI.alert(`读取权限不足，暂缓自动同步${retry.join('、')}。可用上方按钮手动复查。`,'warning'):'';
+    const progress=retryStatus+(job?`<p class="muted">最近同步：${esc(job.status)}${job.finished?' · '+esc(job.finished):''}</p>${job.result?Object.entries(job.result).map(([kind,value])=>UI.alert(`${readLabels[kind]||'同步'}：${value.status==='success'?'完成，'+value.count+' 条'+(value.baseline_only?'；本次仅建立初始基线':''):message(value.code||value.status)}`,value.status==='success'?'info':'danger')).join(''):''}`:'');
     const orderRows=(state.order_samples||[]).map(r=>`<tr><td>${esc(r.posting_number)}</td><td>${esc(r.status)}</td><td>${r.products.map(p=>esc(p.offer_id||p.sku)+' × '+p.quantity).join('<br>')}</td><td>${esc(r.fulfillment)}</td></tr>`);
     const stockRows=(state.stock_samples||[]).map(r=>`<tr><td>${esc(r.offer_id||r.sku||r.product_id)}</td><td>${esc(r.type)}</td><td>${r.present}</td><td>${r.reserved}</td><td>${r.present>=r.reserved?r.present-r.reserved:'字段异常，需核对'}</td></tr>`);
     const accounts=state.ozon_accounts;

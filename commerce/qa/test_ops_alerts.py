@@ -143,6 +143,98 @@ class Alerts(unittest.TestCase):
         self.assertEqual(exported['sha256'], digest(exported['content']))
         self.assertEqual(payload['observations'][0], {'record': record, 'sha256': result['sha256']})
 
+    def alert_action(self, action, alert, key, **changes):
+        return self.app.handle(alert['id'], action, demo=False, expected_revision=alert['handling']['revision'],
+                               idempotency_key=key, source_event_id=alert['source_event_id'],
+                               source_sha256=alert['source_sha256'], current=NOW, **changes)
+
+    def test_assign_takeover_defer_and_resolve_keep_audited_responsibility(self):
+        self.app.record(observation(), current=NOW); alert = next(a for a in self.app.list(current=NOW)['alerts'] if a['kind'] == 'prepare')
+        assigned = self.alert_action('assign', alert, 'assign-1', assignee='Synthetic owner', due_at=iso(NOW + timedelta(days=2)))
+        self.assertEqual((assigned['handling_status'], assigned['revision'], assigned['assignee']), ('assigned', 1, 'Synthetic owner'))
+        current = next(a for a in self.app.list(current=NOW)['alerts'] if a['id'] == alert['id'])
+        deferred = self.alert_action('defer', current, 'defer-1', deferred_until=iso(NOW + timedelta(hours=2)), reason='等待合成承运商回执')
+        self.assertEqual(deferred['handling_status'], 'deferred')
+        current = next(a for a in self.app.list(current=NOW)['alerts'] if a['id'] == alert['id'])
+        with self.assertRaisesRegex(ValueError, 'alert_defer_details_required'):
+            self.alert_action('defer', current, 'defer-invalid', deferred_until=iso(NOW + timedelta(hours=1)))
+        taken = self.alert_action('takeover', current, 'takeover-1', assignee='Synthetic backup', reason='原负责人停用，持续履约')
+        self.assertEqual(taken['assignee'], 'Synthetic backup')
+        current = next(a for a in self.app.list(current=NOW)['alerts'] if a['id'] == alert['id'])
+        resolved = self.alert_action('resolve', current, 'resolve-1', resolution_note='已核对合成订单记录并完成本地交接', confirmed=True)
+        self.assertEqual((resolved['handling_status'], resolved['delivery'], resolved['shop_write']), ('resolved', 'local_handling_only', False))
+        final = next(a for a in self.app.list(current=NOW)['alerts'] if a['id'] == alert['id'])
+        self.assertEqual(final['status'], 'resolved')
+        exported = json.loads(self.app.export()['content'])
+        self.assertEqual([row['action'] for row in exported['handling_audit']], ['assign', 'defer', 'takeover', 'resolve'])
+        self.assertEqual(exported['handling'][0]['assignee'], 'Synthetic backup')
+
+    def test_resolution_requires_exact_latest_source_and_reopens_after_source_change(self):
+        self.app.record(observation(), current=NOW); alert = next(a for a in self.app.list(current=NOW)['alerts'] if a['kind'] == 'prepare')
+        self.alert_action('assign', alert, 'assign-source', assignee='Synthetic owner', due_at=iso(NOW + timedelta(days=1)))
+        current = next(a for a in self.app.list(current=NOW)['alerts'] if a['id'] == alert['id'])
+        changed = observation(event_id='newer-order', observed_at=iso(NOW + timedelta(minutes=1)))
+        self.app.record(changed, current=NOW + timedelta(minutes=1))
+        with self.assertRaisesRegex(ValueError, 'alert_source_changed'):
+            self.alert_action('resolve', current, 'resolve-old', resolution_note='旧版本不能解决', confirmed=True)
+        current = next(a for a in self.app.list(current=NOW + timedelta(minutes=1))['alerts'] if a['id'] == alert['id'])
+        self.assertEqual(current['handling']['status'], 'reopened')
+        self.assertEqual(current['status'], 'active')
+        self.alert_action('resolve', current, 'resolve-current', resolution_note='已按最新合成订单记录完成核对', confirmed=True)
+        self.assertEqual(next(a for a in self.app.list(current=NOW + timedelta(minutes=1))['alerts'] if a['id'] == alert['id'])['status'], 'resolved')
+        another = observation(event_id='newest-order', observed_at=iso(NOW + timedelta(minutes=2)))
+        self.app.record(another, current=NOW + timedelta(minutes=2))
+        reopened = next(a for a in self.app.list(current=NOW + timedelta(minutes=2))['alerts'] if a['id'] == alert['id'])
+        self.assertEqual((reopened['status'], reopened['handling']['status']), ('active', 'reopened'))
+        self.assertNotEqual(reopened['handling']['resolved_source_sha256'], reopened['source_sha256'])
+
+    def test_defer_expires_without_claiming_resolution(self):
+        self.app.record(observation(), current=NOW); alert = next(a for a in self.app.list(current=NOW)['alerts'] if a['kind'] == 'prepare')
+        self.alert_action('assign', alert, 'assign-defer', assignee='Synthetic owner', due_at=iso(NOW + timedelta(days=1)))
+        current = next(a for a in self.app.list(current=NOW)['alerts'] if a['id'] == alert['id'])
+        self.alert_action('defer', current, 'defer-expire', deferred_until=iso(NOW + timedelta(minutes=2)), reason='等待合成交接')
+        elapsed = next(a for a in self.app.list(current=NOW + timedelta(minutes=3))['alerts'] if a['id'] == alert['id'])
+        self.assertEqual(elapsed['handling']['status'], 'assigned')
+        self.assertNotEqual(elapsed['status'], 'resolved')
+        self.assertIsNone(elapsed['handling']['deferred_until'])
+
+    def test_handling_revision_idempotency_and_scope_are_atomic(self):
+        self.app.record(observation(), current=NOW); alert = next(a for a in self.app.list(current=NOW)['alerts'] if a['kind'] == 'prepare')
+        def assign(index):
+            try:
+                return self.alert_action('assign', alert, 'parallel-'+str(index),
+                                         assignee='Synthetic '+str(index), due_at=iso(NOW + timedelta(days=2)))
+            except Exception as failure:
+                return failure
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            outcomes = list(pool.map(assign, range(4)))
+        self.assertEqual(sum(isinstance(value, dict) for value in outcomes), 1)
+        self.assertEqual(sum(isinstance(value, ValueError) and str(value) == 'alert_revision_conflict' for value in outcomes), 3)
+        current = next(a for a in self.app.list(current=NOW)['alerts'] if a['id'] == alert['id'])
+        assigned = self.alert_action('assign', current, 'repeat-assign', assignee='Synthetic repeat', due_at=iso(NOW + timedelta(days=3)))
+        replay = self.alert_action('assign', current, 'repeat-assign', assignee='Synthetic repeat', due_at=iso(NOW + timedelta(days=3)))
+        self.assertEqual(assigned | {'idempotent': True}, replay)
+        with self.assertRaisesRegex(ValueError, 'idempotency_key_conflict'):
+            self.alert_action('assign', current, 'repeat-assign', assignee='Different owner', due_at=iso(NOW + timedelta(days=3)))
+        with self.assertRaisesRegex(ValueError, 'alert_not_found'):
+            self.app.handle(alert['id'], 'assign', demo=True, expected_revision=0, idempotency_key='wrong-scope',
+                            assignee='Synthetic owner', due_at=iso(NOW + timedelta(days=2)),
+                            source_event_id=alert['source_event_id'], source_sha256=alert['source_sha256'], current=NOW)
+        with self.assertRaisesRegex(ValueError, 'invalid_source_sha256'):
+            self.app.handle(alert['id'], 'assign', demo=False, expected_revision=current['handling']['revision'],
+                            idempotency_key='invalid-source', assignee='Synthetic owner',
+                            due_at=iso(NOW + timedelta(days=2)), source_event_id=alert['source_event_id'],
+                            source_sha256='not-a-sha', current=NOW)
+
+    def test_stale_or_unassigned_alert_cannot_be_silently_deferred_or_resolved(self):
+        self.app.record(observation(), current=NOW); alert = next(a for a in self.app.list(current=NOW)['alerts'] if a['kind'] == 'prepare')
+        with self.assertRaisesRegex(ValueError, 'alert_assignee_required'):
+            self.alert_action('defer', alert, 'defer-unassigned', deferred_until=iso(NOW + timedelta(hours=1)), reason='等待回执')
+        stale = next(a for a in self.app.list(current=NOW + timedelta(hours=2))['alerts'] if a['id'] == alert['id'])
+        self.assertEqual(stale['status'], 'suspended')
+        with self.assertRaisesRegex(ValueError, 'alert_not_actionable'):
+            self.alert_action('assign', stale, 'assign-stale', assignee='Synthetic owner', due_at=iso(NOW + timedelta(hours=3)))
+
 
 class Campaigns(unittest.TestCase):
     def data(self):

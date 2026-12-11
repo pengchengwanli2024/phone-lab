@@ -1,12 +1,16 @@
 """Synthetic archive/capacity checks; all artifacts stay in a temporary state."""
 from pathlib import Path
-import sys,tempfile,time,unittest,uuid
+import os,sys,tempfile,time,unittest,uuid
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from commerce_core import Core
 from collection_jobs import CollectionJobs,save
 from collection_state import evolve
-from evidence_capacity import EvidenceCapacity
+from evidence_capacity import (
+    DEFAULT_LIMIT_BYTES,
+    LIMIT_ENV,
+    EvidenceCapacity,
+)
 
 class Capacity(unittest.TestCase):
     def setUp(self):
@@ -22,6 +26,18 @@ class Capacity(unittest.TestCase):
         folder=self.jobs.directory/job['id']/'1';folder.mkdir(parents=True)
         (folder/'result.json').write_bytes(b'X'*180000)
         return job,folder
+    def test_limit_is_configurable_above_the_long_run_baseline_without_deleting_evidence(self):
+        self.assertGreaterEqual(DEFAULT_LIMIT_BYTES, 500_000_000)
+        with patch.dict(os.environ, {LIMIT_ENV: '600000000'}):
+            configured=EvidenceCapacity(self.jobs.core,self.root)
+        self.assertEqual(configured.limit,600000000)
+        self.assertGreater(configured.limit,226_500_000)
+        with patch.dict(os.environ, {LIMIT_ENV: 'not-a-number'}):
+            with self.assertRaisesRegex(ValueError,'collection_evidence_limit_invalid'):
+                EvidenceCapacity(self.jobs.core,self.root)
+        with patch.dict(os.environ, {LIMIT_ENV: '1000'}):
+            with self.assertRaisesRegex(ValueError,'collection_evidence_limit_invalid'):
+                EvidenceCapacity(self.jobs.core,self.root)
     def test_verified_archive_frees_duplicate_success_bytes_and_keeps_latest(self):
         old,folder=self.artifact();self.artifact();new,latest=self.artifact()
         result=self.capacity.maintain()
@@ -48,6 +64,33 @@ class Capacity(unittest.TestCase):
         archive=self.capacity.listing()['archives'][0]
         (self.capacity.archives/(archive['id']+'.zip')).write_bytes(b'bad')
         with self.assertRaisesRegex(ValueError,'archive_invalid'):self.capacity.verify(archive['id'])
+    def test_packed_archives_verify_and_resume_after_interrupted_cleanup(self):
+        import sqlite3
+        from evidence_packs import consolidate, PACK_NAME
+        self.artifact();self.artifact();self.artifact()
+        self.capacity.maintain(force=True)
+        rows = self.capacity.listing()['archives']
+        self.assertEqual(len(rows), 2)
+        original = self.capacity.archives/(rows[0]['id']+'.zip')
+        original_bytes = original.read_bytes()
+        with patch('evidence_packs.BATCH_FILES', 2):
+            self.assertEqual(consolidate(self.capacity), 2)
+            for row in rows:
+                self.assertEqual(self.capacity.verify(row['id'])['archive_sha256'], row['archive_sha256'])
+            for row in rows:
+                from evidence_packs import read_packed
+                (self.capacity.archives/(row['id']+'.zip')).write_bytes(read_packed(self.capacity.archives, row))
+            original.write_bytes(original_bytes[:-1] + bytes([original_bytes[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, 'archive_invalid'):
+                consolidate(self.capacity)
+            self.assertTrue(original.exists())
+            original.write_bytes(original_bytes)
+            self.assertEqual(consolidate(self.capacity), 2)
+        from contextlib import closing
+        with closing(sqlite3.connect(self.capacity.archives/PACK_NAME)) as db:
+            self.assertEqual(db.execute('select count(*) from packs').fetchone()[0], 1)
+        self.assertEqual(self.capacity.verify(rows[0]['id'])['status'], 'verified')
+
     def test_acknowledged_warning_rearms_after_pressure_clears(self):
         self.capacity.alerts({'status':'warning'})
         alert=next(a for a in self.jobs.listing()['alerts'] if a['job_id']=='storage')

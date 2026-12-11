@@ -27,6 +27,26 @@ test('one complete JSON code fence preserves the original native decision',async
   const value=settled();value.output.records[0].event.data.message.content[0].text='\n```json\n{"decision":{"phase":"inspect","calls":[]}}\n```\n';
   assert.deepEqual((await parse(value)).data,{decision:{phase:'inspect',calls:[]}});
 });
+const dsml=(calls)=>'\n\n<\uFF5C\uFF5CDSML\uFF5C\uFF5C calls>\n'+calls+'</\uFF5C\uFF5CDSML\uFF5C\uFF5C calls>';
+const invoke=(name,encoded)=>'<\uFF5C\uFF5CDSML\uFF5C\uFF5C invoke name="'+name+'">\n'
+  +'<\uFF5C\uFF5CDSML\uFF5C\uFF5C parameter name="arguments_json" string="true">'+encoded+'</\uFF5C\uFF5CDSML\uFF5C\uFF5C parameter>\n'
+  +'</\uFF5C\uFF5CDSML\uFF5C\uFF5C invoke>\n';
+test('a provider-native DSML tool call becomes the equivalent inspect decision',async()=>{
+  const value=settled();
+  value.output.records[0].event.data.message.content[0].text=dsml(invoke('commerce_web_search','{"query":"ESP32 俄罗斯 市场","regions":["russia"]}'));
+  const result=await parse(value);
+  assert.deepEqual(result.data,{decision:{phase:'inspect',calls:[{tool:'commerce_web_search',arguments_json:'{"query":"ESP32 俄罗斯 市场","regions":["russia"]}'}]}});
+  assert.deepEqual(result.receipt,{session_id:'native-session',provider:route.provider,model:route.model,request_id:'request-one',finish_reason:'completed',tools_used:[]});
+});
+test('DSML is rejected when it is not the whole reply, exceeds two calls or carries invalid arguments',async()=>{
+  const bodies=['Here you go:\n'+invoke('commerce_web_search','{}'),
+    invoke('commerce_web_search','{}')+invoke('commerce_web_read','{}')+invoke('commerce_runtime_status','{}'),
+    invoke('commerce_web_search','not-json')];
+  for(const body of bodies){
+    const value=settled();value.output.records[0].event.data.message.content[0].text=dsml(body);
+    await assert.rejects(()=>parse(value),/native_invalid_json/);
+  }
+});
 test('fences cannot hide surrounding prose, multiple decisions or truncated JSON',async()=>{
   for(const text of ['First do this:\n```json\n{"ok":true}\n```','```json\n{"ok":true}\n```\n```json\n{"ok":false}\n```','```json\n{"ok":\n```']){
     const value=settled();value.output.records[0].event.data.message.content[0].text=text;
@@ -87,7 +107,7 @@ test('native worker creates a scoped Agent with required SDK arguments and commi
     stop=startHostWorker(ctx,{state,origin:'http://synthetic.invalid',onEvent:resolveEvent});
     const outcome=await Promise.race([event,new Promise((_,reject)=>setTimeout(()=>reject(Error('Worker contract timed out')),2000).unref())]);
     assert.equal(outcome.type,'completed',String(outcome.error));
-    const version=JSON.parse(await readFile(path.join(state,'native-worker-version.json'),'utf8'));assert.equal(version.output_tokens,8192);assert.equal(version.version,'json-envelope-3');
+    const version=JSON.parse(await readFile(path.join(state,'native-worker-version.json'),'utf8'));assert.equal(version.output_tokens,8192);assert.equal(version.version,'json-envelope-4');
     assert.deepEqual(guard(),{reason:'commerce_native_tools_disabled'});
     const done=calls.find(c=>c.operation==='finish').arguments;
     assert.deepEqual(done.result,{ok:true});assert.equal(done.receipt.request_id,request.request_id);

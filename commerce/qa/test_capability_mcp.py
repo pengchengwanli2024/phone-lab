@@ -48,7 +48,7 @@ class CapabilityMCP(unittest.TestCase):
         for client in ('codex','hermes','harness'):
             with self.subTest(client=client),self.mcp(client) as process:
                 tools={t['name']:t for t in self.rpc(process,'tools/list',{})['result']['tools']}
-                for name in ('commerce_extension_list','commerce_extension_get','commerce_extension_run_get','commerce_media_provider_catalog','commerce_media_provider_jobs'):
+                for name in ('commerce_extension_list','commerce_extension_get','commerce_extension_run_get','commerce_media_provider_catalog','commerce_media_provider_jobs','commerce_copilot_capabilities','commerce_copilot_capability_check','commerce_protocol_status','commerce_model_runtime_status','commerce_model_evaluation_get','commerce_model_evaluation_list','commerce_model_evaluation_run_catalog','commerce_fulfillment_list','commerce_fulfillment_get','commerce_product_identity_get','commerce_product_identity_list','commerce_product_identity_targets','commerce_skills_evaluation_get','commerce_skills_evaluation_list','commerce_memory_evaluation_get','commerce_memory_evaluation_list'):
                     self.assertTrue(tools[name]['annotations']['readOnlyHint'])
                 for name in ('commerce_extension_run','commerce_extension_schedule_run','commerce_media_provider_generate'):
                     self.assertTrue(tools[name]['annotations']['openWorldHint']);self.assertFalse(tools[name]['annotations']['readOnlyHint'])
@@ -60,6 +60,24 @@ class CapabilityMCP(unittest.TestCase):
                 ids=[p['id'] for p in catalog['profiles']]
                 if profiles is None:profiles=ids
                 self.assertEqual(ids,profiles)
+                capabilities=call('commerce_copilot_capabilities',{'context':{'module':'overview','demo':True},'limit':30})
+                self.assertEqual(capabilities['schema'],'commerce-copilot-capabilities-v1')
+                self.assertEqual({row['kind'] for row in capabilities['items'] if row['kind']=='executor'},{'executor'})
+                self.assertFalse(capabilities['external_execution_allowed'])
+                inventory=call('commerce_protocol_status',{})
+                catalog_id=inventory['a2ui']['supported'][0]['catalog_id']
+                protocols=call('commerce_protocol_status',{'client':{'mcp_version':'2025-11-25','a2ui_version':'1.0','a2ui_catalog_id':catalog_id,'a2a_version':'0.3.0','native_rendering':False}})
+                self.assertEqual(protocols['mcp']['selected_version'],'2025-11-25')
+                self.assertEqual(protocols['a2a']['selected_version'],'0.3.0')
+                runtime=call('commerce_model_runtime_status',{})
+                self.assertFalse(runtime['external_execution_allowed'])
+                self.assertFalse(runtime['system']['credential_values_exposed'])
+                evaluations=call('commerce_skills_evaluation_list',{'limit':10})
+                self.assertFalse(evaluations['independent_business_acceptance'])
+                memory_evaluations=call('commerce_memory_evaluation_list',{'limit':10})
+                self.assertFalse(memory_evaluations['external_execution_allowed'])
+                model_evaluations=call('commerce_model_evaluation_list',{'limit':10})
+                self.assertFalse(model_evaluations['external_execution_allowed'])
 
 
 if __name__=='__main__':unittest.main()

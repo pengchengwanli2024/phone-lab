@@ -36,7 +36,15 @@ export function Legacy({ tab, demo, theme, caseId, active = true, requestedTab, 
   useEffect(()=>{
     let current=true;setDocumentState(null);setDocumentError('');
     void embeddedDocument(packed).then(html=>{if(current)setDocumentState({packed,html});}).catch(error=>{
-      if(current)setDocumentError(error instanceof Error&&error.message==='embedded_document_unsupported'?'当前浏览器无法载入离线业务模块，请使用支持 gzip 解压的浏览器。':'业务模块未能载入，请重新载入。');
+      if (!current) return;
+      const reason = error instanceof Error ? error.message : '';
+      if (reason === 'embedded_document_session_expired') {
+        setDocumentError('本机登录已失效。请运行 python3 commerce/manage.py open 重新打开工作台。');
+      } else if (reason === 'embedded_document_unsupported') {
+        setDocumentError('当前浏览器无法载入离线业务模块，请使用支持 gzip 解压的浏览器。');
+      } else {
+        setDocumentError('业务模块未能载入，请重新载入。');
+      }
     });
     return()=>{current=false;};
   },[packed,documentRetry]);
@@ -124,6 +132,7 @@ export function Legacy({ tab, demo, theme, caseId, active = true, requestedTab, 
       // Mark the parent before issuing the write, rather than relying on the
       // asynchronous child edit-state message to win a navigation race.
       if(product&&m.tool==='commerce_workspace_research_save'&&m.arguments?.case_id===caseId)editCallback.current?.(caseId,true,'research',true);
+      if(product&&m.tool==='commerce_workspace_delivery_record'&&m.arguments?.case_id===caseId)editCallback.current?.(caseId,true,'review',true);
       try { const result = await api(m.tool, m.arguments || {}); if (active && target === frame.current?.contentWindow) target.postMessage({ type: 'commerce:result', nonce: nonce.current, id: m.id, result }, '*'); }
       catch (e) { if (active) target.postMessage({ type: 'commerce:result', nonce: nonce.current, id: m.id, error: e instanceof Error ? e.message : 'request_failed' }, '*'); }
     };

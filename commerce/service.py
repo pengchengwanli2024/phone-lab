@@ -10,22 +10,32 @@ from commerce_core import Core, PLATFORMS
 from operations_analysis import unit_economics, restock_plan, input_schema, UNIT_FIELDS, STOCK_FIELDS
 from packing_estimate import estimate as packing_estimate, definitions as packing_definitions
 import decision_checks
+import ozon_selection_preflight
 from listing_lineage import invoke as listing_lineage_invoke, definitions as listing_lineage_definitions
 from shipping_workbench import ShippingWorkbench, definitions as shipping_definitions
 from order_imports import OrderImports, definitions as order_import_definitions
+from settlement_reconciliation import (
+    SettlementReconciliation,
+    definitions as settlement_reconciliation_definitions,
+)
+from usage_receipts import UsageReceipts, definitions as usage_receipt_definitions
 from workflow_plan import WorkflowPlans, definitions as workflow_plan_definitions
+from workflow_schedule import WorkflowSchedule, definitions as workflow_schedule_definitions
 from operating_pipeline import OperatingPipeline, definitions as operating_pipeline_definitions
 from operating_budget import OperatingBudget, definitions as operating_budget_definitions
 from mobile_control import MobileControl, definitions as mobile_control_definitions
+from device_access import DeviceAccess, definitions as device_access_definitions
 from operating_control import OperatingControl, definitions as operating_control_definitions
 from operating_loop import OperatingLoop, definitions as operating_loop_definitions
 from task_dispatch import TaskDispatch, definitions as task_dispatch_definitions
 from operating_health import OperatingHealth, definitions as operating_health_definitions
+from acceptance_index import AcceptanceIndex, definitions as acceptance_index_definitions
 from operating_loop_mobile import LoopMobileDecisions
 from operating_retrospect import OperatingRetrospect, definitions as operating_retrospect_definitions
 from media_library import MediaLibrary, definitions as media_library_definitions
 from intel_opportunities import IntelOpportunities, definitions as intel_opportunity_definitions
 from ozon_search_terms import OzonSearchTerms, definitions as ozon_search_terms_definitions
+from ozon_finance_guard import OzonFinanceGuard, definitions as ozon_finance_guard_definitions
 from layered_memory import LayeredMemory, definitions as memory_definitions
 from knowledge_ranking import ranked_notes
 from research import template as collection_template, validate as collection_check, export as collection_export, digest, canonical
@@ -45,7 +55,12 @@ from campaign_plans import compare as campaign_compare
 from live_connections import LiveConnections
 from ozon_accounts import OzonAccounts
 from channel_connections import ChannelConnections, definitions as channel_definitions
+from channel_evidence import ChannelEvidence, definitions as channel_evidence_definitions
+from protocol_negotiation import invoke as protocol_negotiation_invoke, definitions as protocol_negotiation_definitions
 from model_providers import ModelRegistry, definitions as model_definitions
+from model_evaluations import ModelEvaluations, definitions as model_evaluation_definitions
+from fulfillment_ledger import FulfillmentLedger, definitions as fulfillment_definitions
+from product_identity_mapping import ProductIdentityMappings, definitions as product_identity_definitions
 from live_planning import LivePlanning
 from creative_studio import CreativeStudio, tool_definitions as creative_tools
 from creative_workflow import CreativeWorkflow, definitions as media_definitions
@@ -66,15 +81,20 @@ from listing_actions import ListingActions, definitions as listing_actions_defin
 from owner_review import OwnerReviews, definitions as owner_review_definitions
 from listing_submissions import ListingSubmissions, definitions as listing_submission_definitions
 from cost_scenarios import CostScenarios, definitions as cost_scenarios_definitions
+from experiment_ledger import ExperimentLedger, definitions as experiment_definitions
+from sop_library import SOPLibrary, definitions as sop_definitions
 from listing_workspace import ListingWorkspace, definitions as listing_definitions
 from store_scopes import StoreScopes, definitions as store_scope_definitions
+from team_access import TeamAccess, definitions as team_access_definitions
 from execution_history import ExecutionHistory, tools as execution_history_tools
 from order_support import OrderSupport, definitions as order_support_definitions
+from order_fulfillment import OrderFulfillmentPlanner, definitions as order_fulfillment_definitions
 from storefront_drafts import StorefrontDrafts, definitions as storefront_draft_definitions
 from listing_reconciliation import ListingReconciliation, definitions as listing_reconciliation_definitions
 from listing_schema import ListingSchema, definitions as listing_schema_definitions
 from listing_release import ListingReleases, definitions as listing_release_definitions
 from sealeap_library import SkillLibrary, definitions as skill_tools
+from skill_evaluations import SkillEvaluations, definitions as skill_evaluation_definitions
 from autonomy import Autonomy
 from organization import Organization
 from organization_exchange import definitions as exchange_definitions
@@ -89,6 +109,9 @@ from workflow_continuity import WorkflowContinuity, definitions as workflow_defi
 from copilot import Copilot, definitions as copilot_definitions
 from assistant_team import AssistantTeams, definitions as assistant_team_definitions
 from engineering import EngineeringTeam, definitions as engineering_definitions
+from release_preflight import assessment as release_assessment, definitions as release_definitions
+from backup_control import BackupControl, definitions as backup_definitions
+from message_delivery import MessageDelivery, definitions as message_delivery_definitions
 from assistant_speech import SpeechReader, definitions as assistant_speech_definitions
 from tool_discovery import ToolDiscovery, definitions as tool_discovery_definitions
 from form_drafts import FormDrafts, definitions as form_draft_definitions
@@ -101,6 +124,8 @@ from attention import Attention, definitions as attention_definitions
 from followups import Followups, definitions as followup_definitions
 from chain_budget import ChainBudget, definitions as chain_budget_definitions
 from task_timeline import TaskTimeline, definitions as timeline_definitions
+from object_search import ObjectSearch, definitions as object_search_definitions
+from goal_trace import GoalTrace, definitions as goal_trace_definitions
 
 LABELS=dict(zip(PLATFORMS,['Ozon','TikTok Shop','Amazon','Mercado Libre','Temu']))
 SALES=[39200,34800,28640,18000,8000]
@@ -140,6 +165,8 @@ TOOLS=[
  ('commerce_task_create','创建可跨工具查询的任务；不会自动执行平台写操作',schema({'idempotency_key':S,'kind':{'type':'string','enum':['report','analysis','draft']},'input':{'type':'object'}},['idempotency_key','kind'])),
  ('commerce_task_list','读取所有客户端共用的任务队列',schema()),
  ('commerce_task_get','按任务 ID 查询同一任务',schema({'task_id':S},['task_id'])),
+ *object_search_definitions(schema,S),
+ *goal_trace_definitions(schema,S),
  ('commerce_task_cancel','取消尚未执行的共享任务',schema({'task_id':S},['task_id'])),
  ('commerce_report_create','生成本地运营简报草稿；不发消息、不修改店铺',schema({**FILTERS,'period':{'type':'string','enum':['30']},'idempotency_key':S},['idempotency_key'])),
  ('commerce_knowledge_list','列出已配置业务知识目录中的 Markdown 文件',schema()),
@@ -186,6 +213,15 @@ TOOLS=[
  ('commerce_ops_record','保存带来源的订单或库存观察；手工导入不等于平台同步，不发送通知',schema({'record':{'type':'object'},'demo':{'type':'boolean'}},['record'])),
  ('commerce_ops_list','查看去重后的出单、履约和补货提醒及数据陈旧状态',schema({'demo':{'type':'boolean'}})),
  ('commerce_ops_ack','将本地提醒标为已阅，不代表已完成履约或补货',schema({'alert_id':S,'demo':{'type':'boolean'}},['alert_id'])),
+ ('commerce_ops_alert_handle','按最新原记录指派、接管、延后或带依据解决本地经营提醒；不写店铺或发送消息',schema({
+     'alert_id':S,'action':{'type':'string','enum':['assign','takeover','defer','resolve']},
+     'demo':{'type':'boolean'},'expected_revision':{'type':'integer','minimum':0},
+     'idempotency_key':S,'assignee':{'type':'string','minLength':1,'maxLength':80},
+     'due_at':{'type':'string','format':'date-time'},'deferred_until':{'type':'string','format':'date-time'},
+     'reason':{'type':'string','minLength':1,'maxLength':1000},
+     'resolution_note':{'type':'string','minLength':1,'maxLength':1000},
+     'confirmed':{'type':'boolean'},'source_event_id':S,'source_sha256':{'type':'string','pattern':'^[0-9a-f]{64}$'}
+ },['alert_id','action','expected_revision','idempotency_key','source_event_id','source_sha256'])),
  ('commerce_ops_rules','读取或保存本地提醒规则；不改变平台或消息渠道',schema({'rules':{'type':'object'},'demo':{'type':'boolean'}})),
  ('commerce_ops_export','导出本地提醒的来源记录、规则、哈希和状态历史',schema({'demo':{'type':'boolean'}})),
  ('commerce_campaign_compare','比较定价、商家优惠、每单广告与达人佣金的单件贡献草稿',schema({'input':{'type':'object'}},['input'])),
@@ -196,9 +232,10 @@ TOOLS=[
  ('commerce_live_ack','将真实数据提醒标为已阅，不改变平台状态',schema({'alert_id':S},['alert_id'])),
  ('commerce_live_readiness','查看接入缺项、快照有效性与最近通知回执；desktop范围将手机通知列为后置，不发送消息',schema({'scope':{'type':'string','enum':['all','desktop']}})),
  ('commerce_live_restock_list','查看精确商品和履约范围的库存候选与已保存补货草稿',schema()),
- ('commerce_live_restock_save','按当前库存快照和手工销量资料保存本地补货草稿，不采购或修改库存',schema({'row_key':{'type':'string','minLength':1,'maxLength':240},'source_sha256':S,'input':{'type':'object'},'idempotency_key':S},['row_key','source_sha256','input','idempotency_key'])),
+ ('commerce_live_restock_save','按当前订单、库存和手工销量资料保存本地补货草稿；可用 basis_sha256 核对读取的依据',schema({'row_key':{'type':'string','minLength':1,'maxLength':240},'source_sha256':S,'input':{'type':'object'},'idempotency_key':S,'expected_basis_sha256':{'type':'string','pattern':'^[0-9a-f]{64}$'}},['row_key','source_sha256','input','idempotency_key'])),
  ('commerce_live_restock_export','导出补货草稿、中文字段说明与来源证据，标明当前是否已失效',schema({'plan_id':S},['plan_id'])),
  ('commerce_live_export','导出当前 Ozon 只读快照、中文字段说明与通知回执证据，不含凭据和买家身份',schema()),
+ ('commerce_live_scope_review','导出当前订单与库存的最小口径核对包；不含订单号或买家身份，不替用户确认',schema()),
 ]
 
 
@@ -223,6 +260,7 @@ TOOLS.extend(listing_reconciliation_definitions(schema,S))
 TOOLS.extend(listing_schema_definitions(schema,S))
 TOOLS.extend(listing_release_definitions(schema,S))
 TOOLS.extend(skill_tools(schema, S))
+TOOLS.extend(skill_evaluation_definitions(schema, S))
 TOOLS.extend(agent_definitions(schema, S))
 TOOLS.extend(exposure_definitions(schema, S))
 TOOLS.extend(intel_reading_definitions(schema, S))
@@ -245,6 +283,8 @@ TOOLS.extend(workspace_definitions(schema,S))
 TOOLS.extend(workspace_research_definitions(schema,S))
 TOOLS.extend(a2ui_definitions(schema))
 TOOLS.extend(channel_definitions(schema,S))
+TOOLS.extend(channel_evidence_definitions(schema,S))
+TOOLS.extend(protocol_negotiation_definitions(schema,S))
 TOOLS.extend(market_research_definitions(schema,S))
 TOOLS.extend(host_execution_definitions(schema,S))
 TOOLS.extend(attention_definitions(schema,S))
@@ -255,25 +295,42 @@ TOOLS.extend(media_library_definitions(schema,S))
 TOOLS.extend(intel_opportunity_definitions(schema,S))
 TOOLS.extend(listing_lineage_definitions(schema,S))
 TOOLS.extend(ozon_search_terms_definitions(schema,S))
+TOOLS.extend(ozon_finance_guard_definitions(schema,S))
 TOOLS.extend(model_definitions(schema,S))
+TOOLS.extend(model_evaluation_definitions(schema,S))
+TOOLS.extend(fulfillment_definitions(schema,S))
+TOOLS.extend(product_identity_definitions(schema,S))
 TOOLS.extend(packing_definitions(schema))
 TOOLS.extend(decision_checks.definitions(schema))
+TOOLS.extend(experiment_definitions(schema,S))
+TOOLS.extend(sop_definitions(schema,S))
+TOOLS.extend(ozon_selection_preflight.definitions(schema))
 TOOLS.extend(shipping_definitions(schema))
 TOOLS.extend(order_import_definitions(schema))
+TOOLS.extend(settlement_reconciliation_definitions(schema, S))
+TOOLS.extend(usage_receipt_definitions(schema, S))
 TOOLS.extend(workflow_plan_definitions(schema))
+TOOLS.extend(workflow_schedule_definitions(schema,S))
 TOOLS.extend(operating_pipeline_definitions(schema,S))
 TOOLS.extend(operating_budget_definitions(schema,S))
 TOOLS.extend(mobile_control_definitions(schema,S))
+TOOLS.extend(device_access_definitions(schema,S))
 TOOLS.extend(operating_control_definitions(schema,S))
 TOOLS.extend(operating_loop_definitions(schema,S))
 TOOLS.extend(task_dispatch_definitions(schema,S))
 TOOLS.extend(operating_health_definitions(schema,S))
+TOOLS.extend(acceptance_index_definitions(schema,S))
 TOOLS.extend(operating_retrospect_definitions(schema,S))
 TOOLS.extend(memory_definitions(schema))
 TOOLS.extend(store_scope_definitions(schema,S))
+TOOLS.extend(team_access_definitions(schema,S))
 TOOLS.extend(execution_history_tools(schema))
 TOOLS.extend(order_support_definitions(schema))
+TOOLS.extend(order_fulfillment_definitions(schema,S))
 TOOLS.extend(engineering_definitions(schema))
+TOOLS.extend(release_definitions(schema))
+TOOLS.extend(backup_definitions(schema, S))
+TOOLS.extend(message_delivery_definitions(schema, S))
 
 
 class Commerce:
@@ -299,9 +356,11 @@ class Commerce:
         self.ozon_accounts=OzonAccounts(self.live)
         if self.ozon_accounts.journal.exists():self.ozon_accounts.recover()
         self.channels=ChannelConnections(self.core)
+        self.channel_evidence=ChannelEvidence(self.core)
         self.live_plans=LivePlanning(self.live)
         self.creative=CreativeStudio(self.core,self.state)
         self.skills=SkillLibrary(self.core,self.state,tool_catalog=lambda:TOOLS)
+        self.skill_evaluations=SkillEvaluations(self)
         self.autonomy=Autonomy(self)
         self.organization=Organization(self)
         self.exposure=Exposure(self)
@@ -310,6 +369,8 @@ class Commerce:
         self.social=SocialStore(self)
         self.models=ModelRegistry(self)
         self.agent_runtime=AgentRuntime(self)
+        self.model_evaluations=ModelEvaluations(self)
+        self.fulfillment=FulfillmentLedger(self)
         self.public_web=PublicWeb(self.state)
         self.business=BusinessWorkflows(self)
         self.workflow=WorkflowContinuity(self)
@@ -320,17 +381,23 @@ class Commerce:
         self.followups=Followups(self)
         self.chain_budget=ChainBudget(self)
         self.task_timeline=TaskTimeline(self)
+        self.object_search=ObjectSearch(self)
+        self.goal_trace=GoalTrace(self)
         self.form_drafts=FormDrafts(self.core)
+        self.product_identity=ProductIdentityMappings(self)
         self.product_workspace=ProductWorkspace(self)
         self.workspace_research=WorkspaceResearch(self.product_workspace)
         self.catalog=ProductCatalog(self)
         self.media_library=MediaLibrary(self)
         self.intel_opportunities=IntelOpportunities(self)
         self.ozon_search_terms=OzonSearchTerms(self)
+        self.ozon_finance_guard=OzonFinanceGuard(self)
         self.product_evidence=ProductEvidence(self)
         self.catalog_sync=CatalogSync(self)
         self.listing_actions=ListingActions(self)
         self.cost_scenarios=CostScenarios(self)
+        self.experiments=ExperimentLedger(self)
+        self.sops=SOPLibrary(self)
         self.media=CreativeWorkflow(self)
         self.media_providers=MediaProviders(self)
         self.media_plugins=MediaPluginConnections(self)
@@ -346,7 +413,12 @@ class Commerce:
         self.owner_reviews=OwnerReviews(self)
         self.listing_submissions=ListingSubmissions(self)
         self.order_imports=OrderImports(self)
+        self.settlement_reconciliation=SettlementReconciliation(self)
+        self.usage_receipts=UsageReceipts(self)
+        self.backup_control=BackupControl(self)
+        self.message_delivery=MessageDelivery(self)
         self.workflow_plans=WorkflowPlans(self)
+        self.workflow_schedule=WorkflowSchedule(self)
         self.operating_pipeline=OperatingPipeline(self)
         self.operating_budget=OperatingBudget(self.core)
         self.mobile_control=MobileControl(self, budget_reader=lambda:self.operating_control.mobile_budget())
@@ -354,14 +426,18 @@ class Commerce:
         self.operating_loop=OperatingLoop(self)
         self.task_dispatch=TaskDispatch(self)
         self.operating_health=OperatingHealth(self)
+        self.acceptance_index=AcceptanceIndex(self)
         self.operating_retrospect=OperatingRetrospect(self)
         # Internal only: reached through the authenticated SDK adapter, never as a tool.
         self.operating_loop_mobile=LoopMobileDecisions(self)
         self.mobile_control.deciders.append(self.operating_loop_mobile.decide)
         self.memory=LayeredMemory(self)
         self.store_scopes=StoreScopes(self)
+        self.team_access=TeamAccess(self)
+        self.device_access=DeviceAccess(self)
         self.execution_history=ExecutionHistory(self)
         self.order_support=OrderSupport(self)
+        self.order_fulfillment=OrderFulfillmentPlanner(self)
         self.assistant_team=AssistantTeams(self)
         self.engineering=EngineeringTeam(self)
         self.assistant_speech=SpeechReader(self)
@@ -420,29 +496,48 @@ class Commerce:
         if name in ('commerce_web_search','commerce_web_read'):return self.public_web.invoke(name,args)
         if name=='commerce_packing_estimate':return packing_estimate(args['input'])
         if name in decision_checks.READ_ONLY:return decision_checks.invoke(name,args)
+        if name in ozon_selection_preflight.READ_ONLY:return ozon_selection_preflight.invoke(name,args)
         if name.startswith('commerce_listing_lineage_'):return listing_lineage_invoke(name,args,self)
         if name.startswith('commerce_shipping_'):return self.shipping.invoke(name,args)
         if name.startswith('commerce_order_import_'):return self.order_imports.invoke(name,args)
+        if name.startswith('commerce_settlement_'):return self.settlement_reconciliation.invoke(name,args)
+        if name.startswith('commerce_usage_'):return self.usage_receipts.invoke(name,args)
+        if name.startswith('commerce_backup_'):return self.backup_control.invoke(name,args)
+        if name.startswith('commerce_message_delivery_'):return self.message_delivery.invoke(name,args)
         if name.startswith('commerce_workflow_plan_'):return self.workflow_plans.invoke(name,args)
+        if name.startswith('commerce_workflow_schedule_'):return self.workflow_schedule.invoke(name,args)
         if name.startswith('commerce_operating_pipeline_'):return self.operating_pipeline.invoke(name,args)
         if name.startswith('commerce_operating_budget_'):return self.operating_budget.invoke(name,args)
         if name.startswith('commerce_operating_control_'):return self.operating_control.invoke(name,args)
         if name.startswith('commerce_operating_loop_'):return self.operating_loop.invoke(name,args)
         if name=='commerce_task_dispatch_get':return self.task_dispatch.invoke(name,args)
         if name.startswith('commerce_operating_health_'):return self.operating_health.invoke(name,args)
+        if name in ('commerce_acceptance_index','commerce_acceptance_handoff_export','commerce_acceptance_handoff_preview','commerce_acceptance_handoff_import','commerce_acceptance_evidence_record'):return self.acceptance_index.invoke(name,args)
         if name=='commerce_operating_retrospect_get':return self.operating_retrospect.invoke(name,args)
         if name=='commerce_media_library_list':return self.media_library.invoke(name,args)
         if name.startswith('commerce_intel_opportunity_'):return self.intel_opportunities.invoke(name,args)
         if name.startswith('commerce_ozon_search_terms_'):return self.ozon_search_terms.invoke(name,args)
+        if name in ('commerce_ozon_accrual_sync','commerce_ozon_price_guard_read','commerce_ozon_price_guard_lock'):return self.ozon_finance_guard.invoke(name,args)
         if name in ('commerce_mobile_command','commerce_mobile_receipt_get','commerce_mobile_decision_get','commerce_mobile_project'):return self.mobile_control.invoke(name,args)
+        if name in {d[0] for d in device_access_definitions(schema,S)}:return self.device_access.invoke(name,args)
         if name.startswith('commerce_memory_'):return self.memory.invoke(name,args)
         if name=='commerce_orders_list' and args.get('import_batch_id'):return self.order_imports.orders(args['import_batch_id'],args)
         if name=='commerce_model_list':return self.models.catalog()
+        if name=='commerce_model_runtime_status':return self.models.runtime_status(**args)
+        if name.startswith('commerce_model_evaluation_'):return self.model_evaluations.invoke(name,args)
+        if name.startswith('commerce_fulfillment_'):return self.fulfillment.invoke(name,args)
+        if name.startswith('commerce_product_identity_'):return self.product_identity.invoke(name,args)
         if name=='commerce_execution_hosts':return self.host_execution.listing()
+        if name=='commerce_execution_routing_get':return self.host_execution.routing_get()
+        if name=='commerce_execution_routing_configure':return self.host_execution.routing_configure(**args)
         if name.startswith('commerce_attention_'):return self.attention.invoke(name,args)
+        if name.startswith('commerce_channel_evidence_'):return self.channel_evidence.invoke(name,args)
+        if name=='commerce_protocol_status':return protocol_negotiation_invoke(name,args)
         if name.startswith('commerce_followup_'):return self.followups.invoke(name,args)
         if name=='commerce_chain_budget_get':return self.chain_budget.summary(**args)
         if name=='commerce_task_timeline_get':return self.task_timeline.get(**args)
+        if name=='commerce_object_search':return self.object_search.invoke(name,args)
+        if name=='commerce_goal_trace_get':return self.goal_trace.invoke(name,args)
         if name=='commerce_model_open_setup':return self.models.open_setup()
         if name=='commerce_capability_open_setup':return capability_open_setup(self)
         if name=='commerce_phone_open':return phone_open(self)
@@ -467,6 +562,7 @@ class Commerce:
             return self.workflow.continue_task(args)
         if name=='commerce_execution_history':return self.execution_history.invoke(name,args)
         if name.startswith('commerce_order_support_'):return self.order_support.invoke(name,args)
+        if name.startswith('commerce_order_fulfillment_'):return self.order_fulfillment.invoke(name,args)
         if name=='commerce_business_list':return self.order_support.decorate_listing(self.business.listing(**args))
         if name=='commerce_business_get':return self.order_support.decorate(self.business.get(**args))
         if name=='commerce_business_draft':return self.order_support.legacy_draft(**args)
@@ -504,6 +600,7 @@ class Commerce:
         if name=='commerce_task_result':return self.market_research.result(**args) if self.market_research.owns(args['task_id']) else self.autonomy.result(**args)
         if name=='commerce_task_retry':return self.autonomy.retry(**args)
         if name.startswith('commerce_store_scope_'):return self.store_scopes.invoke(name,args)
+        if name.startswith('commerce_team_'):return self.team_access.invoke(name,args)
         if name.startswith('commerce_listing_schema_'):return self.listing_schema.invoke(name,args)
         if name.startswith('commerce_owner_review_'):return self.owner_reviews.invoke(name,args)
         if name.startswith('commerce_listing_submission_'):return self.listing_submissions.invoke(name,args)
@@ -513,12 +610,15 @@ class Commerce:
         if name.startswith('commerce_listing_') or name=='commerce_store_workbench':return self.listings.invoke(name,args)
         if name.startswith('commerce_catalog_store_'):return self.catalog_sync.invoke(name,args)
         if name.startswith('commerce_cost_scenarios_'):return self.cost_scenarios.invoke(name,args)
+        if name.startswith('commerce_experiment_'):return self.experiments.invoke(name,args)
+        if name.startswith('commerce_sop_'):return self.sops.invoke(name,args)
         if name.startswith('commerce_catalog_'):return self.catalog.invoke(name,args)
         if name.startswith('commerce_media_plugin_execution_'):return self.media_plugin_execution.invoke(name,args)
         if name.startswith('commerce_media_plugin_'):return self.media_plugins.invoke(name,args)
         if name.startswith('commerce_media_provider_'):return self.media_providers.invoke(name,args)
         if name.startswith('commerce_media_'):return self.media.invoke(name,args)
         if name.startswith('commerce_creative_'):return self.creative.invoke(name,args)
+        if name.startswith('commerce_skills_evaluation_'):return self.skill_evaluations.invoke(name,args)
         if name.startswith('commerce_skills_'):return self.skills.invoke(name,args)
         if name=='commerce_live_readiness':return self.live_plans.readiness(**args)
         if name=='commerce_live_restock_list':return self.live_plans.list()
@@ -532,6 +632,7 @@ class Commerce:
         if name=='commerce_live_alerts':return self.live.alerts()
         if name=='commerce_live_ack':return self.live.acknowledge(args['alert_id'])
         if name=='commerce_live_export':return self.live.export_evidence()
+        if name=='commerce_live_scope_review':return self.live.scope_review()
         if name=='commerce_ui_get_preferences':
             with self.core.db() as db:row=db.execute("SELECT theme FROM ui_preferences WHERE id='local-owner'").fetchone()
             return {'theme':row[0] if row else 'system','scope':'shared_local_owner'}
@@ -541,6 +642,7 @@ class Commerce:
         if name=='commerce_ops_record':return self.operations.record(args['record'],args.get('demo',False))
         if name=='commerce_ops_list':return self.operations.list(args.get('demo',False))
         if name=='commerce_ops_ack':return self.operations.acknowledge(args['alert_id'],args.get('demo',False))
+        if name=='commerce_ops_alert_handle':return self.operations.handle(**args)
         if name=='commerce_ops_rules':return self.operations.rules(args.get('demo',False),args.get('rules'))
         if name=='commerce_ops_export':return self.operations.export(args.get('demo',False))
         if name=='commerce_campaign_compare':return campaign_compare(args['input'])
@@ -577,6 +679,17 @@ class Commerce:
         if name=='commerce_intel_search':return self.intel_reading.decorate(self.intelligence.search(**args))
         if name=='commerce_intel_refresh':return self.intelligence.refresh(**args)
         if name=='commerce_worldmonitor_status':return self.intelligence.worldmonitor(**args)
+        if name=='commerce_release_preflight_get':
+            configured=self.config().get('open_source_base')
+            if configured is not None and (
+                not isinstance(configured,str)
+                or not configured
+                or any(ord(char)<32 for char in configured)
+            ):
+                raise ValueError('release_public_base_invalid')
+            base=(Path(configured) if configured else
+                  Path(__file__).resolve().parent.parent/'.local/open-source/phone-lab')
+            return release_assessment(Path(__file__).resolve().parent.parent,base)
         if name=='commerce_status':
             with self.core.db() as c:clients=dict(c.execute('SELECT name,seen_at FROM clients'))
             team=json.loads((Path(__file__).parent/'agents/roles.json').read_text())

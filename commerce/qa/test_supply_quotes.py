@@ -41,6 +41,22 @@ class SupplyQuotes(unittest.TestCase):
             expected_source_sha256=self.snapshot()['source_sha256'],
             idempotency_key='select-'+row['sha256']), 'test')
 
+    def test_sourcing_requires_distinct_supplier_names_not_quote_count(self):
+        self.save()
+        def second(supplier, revision):
+            self.app.invoke('commerce_workspace_quote_save',dict(case_id=self.cid,quote_id='second',
+                payload=dict(self.fields(),supplier=supplier),expected_revision=revision,
+                expected_source_sha256=self.snapshot()['source_sha256'],idempotency_key='second-'+str(revision)),'test')
+        def lacks_second_supplier():
+            plan=self.app.invoke('commerce_operating_pipeline_get',dict(case_id=self.cid,platform='ozon',
+                store_ref='ozon-live',market='RU'),'test')
+            stage=next(s for s in plan['stages'] if s['id']=='sourcing')
+            return any('两家不同供应商' in gap for gap in stage['missing'])
+        second('Ｓynthetic   SUPPLIER',0)
+        self.assertTrue(lacks_second_supplier())
+        second('Separate supplier',1)
+        self.assertFalse(lacks_second_supplier())
+
     def test_partial_quote_is_visible_as_hold_without_becoming_selected_supply(self):
         self.assertIn('commerce_workspace_quote_save', {t[0] for t in TOOLS})
         row=self.save({'supplier':'Synthetic supplier'})
@@ -100,6 +116,30 @@ class SupplyQuotes(unittest.TestCase):
             value=self.snapshot()
             self.assertEqual(value['calculation']['status'],'HOLD')
             self.assertTrue(value['calculation']['stale'])
+
+    def test_tier_price_follows_rounded_order_quantity_and_frozen_selection(self):
+        fields = self.fields()
+        fields.update(moq=10, price_tiers=[{'min_units':12, 'purchase_cost':24},
+                                          {'min_units':24, 'purchase_cost':20}])
+        fields['packaging']['units_per_pack'] = 6
+        quote = self.save(fields)
+        with self.assertRaisesRegex(ValueError, 'comparison_required'):
+            self.select(quote)
+        comparison = self.app.product_workspace.supply.compare(self.cid, 11)
+        row = comparison['items'][0]
+        self.assertEqual((row['order_units'], row['unit_price'], row['goods_subtotal']), (12,'24','288.00'))
+        self.assertEqual(row['price_tier_min_units'], 12)
+        args = dict(case_id=self.cid, quote_id=quote['quote_id'], expected_quote_sha256=quote['sha256'],
+                    expected_source_sha256=comparison['source_sha256'], quantity=11,
+                    expected_comparison_sha256=comparison['comparison_sha256'], idempotency_key='tier-selected')
+        selected = self.app.invoke('commerce_workspace_quote_select', args, 'test')
+        self.assertEqual(self.app.invoke('commerce_workspace_quote_select', args, 'test')['id'], selected['id'])
+        workspace = self.snapshot()
+        self.assertEqual(workspace['artifacts']['supply']['payload']['purchase_cost'], 24)
+        self.assertEqual(workspace['supply_decision']['items'][0], row)
+        self.assertEqual(workspace['supply_decision']['price_tier_min_units'], 12)
+        self.assertFalse(workspace['calculation']['stale'])
+        self.assertEqual(self.app.product_workspace.supply.compare(self.cid, 19)['items'][0]['unit_price'], '20')
 
     def test_model_sees_quote_conditions_without_supplier_notes_and_stale_approval_is_rejected(self):
         from agent_runtime.policy import project

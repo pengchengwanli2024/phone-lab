@@ -319,3 +319,4 @@ class AssistantTeams:
         from assistant_team_packages import preview_package
         preview_package(canonical(value), **self.presets._options())
         return {**preview, 'content': '# ' + value['name'] + '\n\n```json\n' + json.dumps(value, ensure_ascii=False, indent=2) + '\n```\n'}
+

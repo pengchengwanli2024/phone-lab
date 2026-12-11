@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from service import Commerce
 from live_connections import DEFAULTS
+from test_live_connections import batch
 from test_ops_alerts import observation
 from store_scopes import source_id
 
@@ -80,15 +81,16 @@ class StoreScopeTests(unittest.TestCase):
     def test_filtered_workbench_is_exact_and_keeps_global_attention_explicit(self):
         live = source_id('live', 'ozon', 'RU', 'fixture-account')
         manual = source_id('manual', 'ozon', 'RU', '同名店铺')
-        with patch.object(self.app.live, 'alerts', return_value={'alerts': [dict(id='live', platform='ozon', market='RU', store_id='同名店铺')]}):
-            view = self.app.invoke('commerce_store_workbench', {'store_scope': live}, 'test')
-            self.assertEqual(view['imported_alerts']['alerts'], [])
-            self.assertEqual(len(view['live_alerts']['alerts']), 1)
-            self.link(manual, live)
-            joined = self.app.invoke('commerce_store_workbench', {'store_scope': live}, 'test')
-            self.assertEqual(len(joined['imported_alerts']['alerts']), 1)
-            self.assertEqual(len(joined['live_alerts']['alerts']), 1)
-            self.assertTrue(all(row['store_scope'] == live for row in joined['imported_alerts']['alerts']))
+        config = self.app.live.config()
+        self.app.live._publish(config['connection_id'], 'orders', batch('orders'), config, False)
+        view = self.app.invoke('commerce_store_workbench', {'store_scope': live}, 'test')
+        self.assertEqual(view['imported_alerts']['alerts'], [])
+        self.assertEqual([row['order_id'] for row in view['live_alerts']['alerts']], ['SYN-1'])
+        self.link(manual, live)
+        joined = self.app.invoke('commerce_store_workbench', {'store_scope': live}, 'test')
+        self.assertEqual(len(joined['imported_alerts']['alerts']), 1)
+        self.assertEqual([row['order_id'] for row in joined['live_alerts']['alerts']], ['SYN-1'])
+        self.assertTrue(all(row['store_scope'] == live for row in joined['imported_alerts']['alerts']))
 
     def test_changed_account_never_inherits_prior_name_binding(self):
         live = source_id('live', 'ozon', 'RU', 'fixture-account')
@@ -110,3 +112,4 @@ class StoreScopeTests(unittest.TestCase):
             value = self.catalog()
         self.assertEqual(value['mapping'][manual], manual)
         self.assertFalse(next(row for row in value['sources'] if row['id'] == manual)['link_current'])
+

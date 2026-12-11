@@ -42,7 +42,7 @@ class MediaLibraryTests(unittest.TestCase):
         return self.app.creative.register(project,kind,path,dict(display_name=name,source_ref=source,media=dict(width=1,height=1,duration_seconds=0)))
 
     def source(self,kind='supplier',role='original',archived=False):
-        dossier=self.app.product_evidence;value=dict(kind=kind,platform='other',label='Evidence '+kind,url='https://example.com/'+kind,model='',variant='',
+        dossier=self.app.product_evidence;value=dict(kind=kind,platform='other',market='RU',merchant='Synthetic merchant',label='Evidence '+kind,url='https://example.com/'+kind,model='',variant='',
             observed_at=datetime.now(timezone.utc).isoformat(),valid_until='',review_state='unreviewed',verification_note='',rights_status='reference_only',rights_evidence='',notes='',quote_ids=[],images=[],metrics={},archived=archived)
         source=dossier.source_save(self.cid,'',value,0,dossier.get(self.cid)['dossier_sha256'],'source-'+kind+'-'+role,'synthetic')['entry']
         media=dossier.media;begin=media.upload_begin(self.cid,source['id'],source['sha256'],'source.png',len(PNG),hashlib.sha256(PNG).hexdigest(),'https://example.com/'+kind+'.png',role,'synthetic')

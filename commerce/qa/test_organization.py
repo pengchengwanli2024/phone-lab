@@ -65,10 +65,35 @@ class OrganizationTests(unittest.TestCase):
         self.org.set_currency(self.cid,'CNY');data['purchase_cost']=1;self.org.record(self.cid,'economics',data,'mismatched-cost')
         self.assertNotEqual(self.stage('S2')['status'],'PASS')
 
+    def test_supply_hold_names_exact_missing_fields_and_work_item_currency(self):
+        self.prepare_research()
+        self.org.record(self.cid,'supply',{'currency':'CNY','purchase_cost':3.2,'supplier':'synthetic supplier','source_ref':'synthetic:quote'},'partial-supply')
+        stage=self.stage('S3')
+        self.assertEqual(stage['status'],'HOLD')
+        self.assertIn('交期天数',stage['gaps'][0]['reason'])
+        self.assertIn('工作项币种',stage['gaps'][0]['reason'])
+        self.assertIn('书面交期',stage['gaps'][0]['verify'])
+        self.org.set_currency(self.cid,'CNY')
+        stage=self.stage('S3')
+        self.assertEqual(stage['status'],'HOLD')
+        self.assertIn('交期天数',stage['gaps'][0]['reason'])
+        self.assertNotIn('工作项币种',stage['gaps'][0]['reason'])
+
     def test_negative_contribution_is_fail_and_missing_cost_never_zero(self):
         data=self.prepare_cost();data['price']=10;self.org.record(self.cid,'economics',data,'negative');self.assertEqual(self.stage('S2')['status'],'FAIL')
         data.pop('purchase_cost');self.org.record(self.cid,'economics',data,'missing');self.assertNotEqual(self.stage('S2')['status'],'PASS')
         with self.assertRaises(ValueError):self.org.record(self.cid,'supply',{'purchase_cost':float('nan')},'nan')
+
+    def test_economics_hold_names_exact_missing_inputs(self):
+        self.prepare_research();self.org.set_currency(self.cid,'CNY')
+        self.org.record(self.cid,'supply',{'currency':'CNY','purchase_cost':3.2,'lead_time_days':2,'supplier':'synthetic supplier','source_ref':'synthetic:quote'},'supply-for-economics')
+        self.org.record(self.cid,'economics',{'currency':'CNY','price':None,'purchase_cost':3.2,'domestic_shipping':None,'packaging':None,'fulfillment_cost':None,'electronic_fee':None,'commission_rate':None,'payment_rate':None,'return_rate':None,'ad_rate':None},'partial-economics')
+        stage=self.stage('S2')
+        self.assertEqual(stage['status'],'HOLD')
+        reason=stage['gaps'][0]['reason']
+        for label in ('售价','国内运费','包装成本','履约与物流成本','其他固定费用','平台佣金率','支付费率','退货率','广告费率'):
+            self.assertIn(label,reason)
+        self.assertNotIn('采购成本',reason)
 
     def test_artifact_tampering_cannot_pass(self):
         self.prepare_cost()

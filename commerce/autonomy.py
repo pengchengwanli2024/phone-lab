@@ -143,6 +143,7 @@ class Autonomy:
         self.service.followups.tick(at=at)
         self.service.media.tick(at=at)
         self.service.capability_lifecycle.tick(at=at)
+        self.service.workflow_schedule.tick(at=at)
         for _ in range(8):
             if not self.work(at):
                 break
@@ -192,9 +193,11 @@ class Autonomy:
                 db.execute('UPDATE task_runs SET finished=?,expires=0,result=?,error=? WHERE task_id=? AND owner=?', (time.time(), encoded, error, task_id, self.owner))
         return True
 
-    def start(self, recover=False):
+    def start(self, recover=False, tick_seconds=2):
         if self.thread and self.thread.is_alive():
             return
+        if type(tick_seconds) not in (int, float) or not 0.25 <= tick_seconds <= 3600:
+            raise ValueError('invalid_autonomy_tick_seconds')
         if recover:
             self.service.capability_lifecycle.recover()
             # Caller holds the per-state server lock. Previous server work can
@@ -210,7 +213,7 @@ class Autonomy:
                     self.tick()
                 except Exception:
                     pass  # Expiring heartbeat exposes a stuck worker.
-                self.stop_event.wait(2)
+                self.stop_event.wait(tick_seconds)
         self.thread = threading.Thread(target=run, name='commerce-local-worker', daemon=True)
         self.thread.start()
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, errorText } from './api';
 import type { ModelOption } from './model-catalog';
 import { modelEngine, modelReadiness } from './model-catalog';
+import { ModelEvaluations } from './model-evaluations';
 import { Badge, Button, Empty, ErrorNotice } from './ui';
 
 export function Models({ active }: { active: boolean }) {
@@ -42,5 +43,6 @@ export function Models({ active }: { active: boolean }) {
       </article>;
     })}</section> : <Empty>{term ? '没有匹配的模型。' : '尚无可读取的模型，添加配置后刷新。'}</Empty>}
     <p className="r-footnote">配置、测试和启停在本机配置页完成；对话中的模型选择按会话保留。</p>
+    <ModelEvaluations active={active} models={models}/>
   </div>;
 }

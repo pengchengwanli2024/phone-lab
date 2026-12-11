@@ -93,7 +93,14 @@ class AutoResearchContract(unittest.TestCase):
                   self.f.generate(lease['phase'],lease['request']['payload'],cancelled,route)['data'])
             return {'data':data,'receipt':{'session_id':'synthetic-'+lease['attempt_id'],'provider':route['provider'],
                 'model':route['model'],'finish_reason':'completed','tools_used':[]}}
-        self.execute(native)
+        # A legacy request lacked the schema length bound, so its completed
+        # receipt could reach the domain validator. Modern requests are rejected
+        # by the broker before the domain sees an oversized query.
+        from market_research.model import output_schema
+        legacy_schema=output_schema('planning')
+        del legacy_schema['properties']['query_ru']['maxLength']
+        with patch('market_research.model.output_schema',return_value=legacy_schema):
+            self.execute(native)
         failed=self.app.market_research.get(sent['research_job']['task_id'])
         self.assertEqual(failed['error']['code'],'market_research_invalid_plan')
         self.app.market_research.resume(failed['task_id'],failed['revision'],'explicit-domain-retry')
@@ -129,6 +136,30 @@ class AutoResearchContract(unittest.TestCase):
         lease=leases[0]
         with self.assertRaises(ValueError):
             restarted.host_execution.finish(lease['attempt_id'],lease['generation'],lease['worker_id'],lease['lease_token'],'completed',{},None)
+
+    def test_dsh_final_answer_with_missing_envelope_keeps_schema_and_retry_identity(self):
+        self.app.host_execution.register('dsh','synthetic-dsh','synthetic-dsh')
+        sent=self.send('你好')
+        run=sent['latest_run']['id']
+        hosts=self.app.host_execution
+        with self.app.core.atomic() as db:
+            db.execute("UPDATE agent_runs SET status='running',owner=?,expires=? WHERE id=?",
+                       (self.app.agent_runtime.owner,time.time()+300,run))
+        schema={'type':'object','properties':{'decision':{'type':'object',
+                'properties':{'phase':{'enum':['answer']},'answer':{'type':'string'}},
+                'required':['phase','answer'],'additionalProperties':False}},
+                'required':['decision'],'additionalProperties':False}
+        attempt=hosts.request('',run,'dialogue_1',{},schema,'Return a decision')
+        lease=hosts.claim('dsh','test-worker',attempt['attempt_id'])
+        identity={k:lease[k] for k in ('attempt_id','generation','worker_id','lease_token')}
+        receipt={'session_id':'test-session','request_id':lease['request_id'],
+                 'provider':'synthetic-dsh','model':'synthetic-dsh','finish_reason':'completed','tools_used':[]}
+        with self.assertRaisesRegex(ValueError,'host_invalid_result'):
+            hosts.finish(**identity,outcome='completed',result={'phase':'answer'},receipt=receipt)
+        answer={'phase':'answer','answer':'已回复'}
+        done=hosts.finish(**identity,outcome='completed',result=answer,receipt=receipt)
+        self.assertEqual(done['result'],{'decision':answer})
+        self.assertEqual(hosts.finish(**identity,outcome='completed',result=answer,receipt=receipt),done)
 
     def test_generic_two_model_steps_share_one_frozen_host_and_real_read_scope(self):
         sent=self.send('当前后台运行状态如何？');calls=[]

@@ -14,6 +14,8 @@ import os
 import re
 import select
 import shlex
+
+import phone_screen
 import shutil
 import subprocess
 import threading
@@ -294,7 +296,8 @@ class PhoneBridge:
                     'frame_age': round(now - self._frame_at, 1) if self._frame_at else None,
                     'controlling': controlling,
                     'control_remaining': max(0, int(CONTROL_IDLE_SECONDS - (now - self._last_input))) if controlling else 0,
-                    'capabilities': {'tap': True, 'swipe': True, 'key': True, 'text': 'ascii', 'multi_touch': False},
+                    'capabilities': {'tap': True, 'swipe': True, 'key': True, 'text': 'ascii', 'multi_touch': False,
+                                     'read_screen': True, 'tap_text': True},
                     'error': error,
                 }],
                 'control_seconds': CONTROL_IDLE_SECONDS,
@@ -620,6 +623,22 @@ class PhoneBridge:
         if result.returncode or b'Error' in result.stderr or b'Error' in result.stdout:
             raise ValueError('phone_input_failed')
 
+    def _adb_output(self, adb: str, args, limit=phone_screen.MAX_XML):
+        try:
+            result = subprocess.run([adb, '-s', self._serial] + list(args), capture_output=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError('phone_screen_unreadable') from None
+        if result.returncode or len(result.stdout) > limit:
+            raise ValueError('phone_screen_unreadable')
+        return result.stdout
+
+    def _read_screen(self, adb, size):
+        # uiautomator writes to the device; use a private temp path and remove it in the same call.
+        remote = '/data/local/tmp/phonelab-window.xml'
+        raw = self._adb_output(adb, ['shell', 'rm -f %s; uiautomator dump %s >/dev/null && cat %s; status=$?; rm -f %s; exit $status'
+                                     % (remote, remote, remote, remote)])
+        return phone_screen.parse_nodes(raw, size[0], size[1])
+
     def input(self, payload):
         if str(payload.get('device') or 'android') != 'android':
             raise ValueError('phone_device_unknown')
@@ -651,6 +670,22 @@ class PhoneBridge:
                 if code is None:
                     raise ValueError('phone_key_unknown')
                 self._run_adb(adb, ['shell', 'input', 'keyevent', str(code)])
+            elif action == 'read_screen':
+                screen = self._read_screen(adb, size)
+                return {'ok': True, 'action': action, 'at': time.time(), 'size': list(size), **screen}
+            elif action == 'tap_text':
+                screen = self._read_screen(adb, size)
+                try:
+                    node = phone_screen.find(screen['nodes'], payload.get('text'), payload.get('exact', False), payload.get('index'))
+                except ValueError as error:
+                    # Report choices instead of guessing; nothing was tapped.
+                    return {'ok': False, 'action': action, 'error': str(error), 'performed': False, 'at': time.time(),
+                            'candidates': phone_screen.candidates(screen['nodes'], payload.get('text') if isinstance(payload.get('text'), str) else '')}
+                x, y = node['center']
+                self._run_adb(adb, ['shell', 'input', 'swipe', str(x), str(y), str(x), str(y), '60'])
+                return {'ok': True, 'action': action, 'at': time.time(), 'performed': True,
+                        'target': {'label': ' · '.join(v for v in (node['text'], node['description']) if v), 'center': node['center'],
+                                   'bounds': node['bounds']}}
             elif action == 'text':
                 text = str(payload.get('text') or '')
                 if not text or len(text) > MAX_TEXT:

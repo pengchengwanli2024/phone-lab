@@ -67,7 +67,60 @@ class SupplyComparison(unittest.TestCase):
         for ident,status in [('expired','EXPIRED'),('usd','CURRENCY_MISMATCH'),('missing','HOLD')]:
             self.assertEqual(rows[ident]['status'],status)
             self.assertIsNone(rows[ident]['goods_subtotal']);self.assertIsNone(rows[ident]['order_units'])
+            self.assertIsNone(rows[ident]['provisional_goods_subtotal'])
         self.assertEqual(self.compare()['comparable_count'],0)
+
+    def test_hold_quote_with_known_price_moq_and_pack_units_shows_only_provisional_goods(self):
+        fields=dict(supplier='Synthetic partial public',currency='CNY',purchase_cost=4,
+                    lead_time_days=2,moq=1,source_ref='synthetic:partial-public',
+                    packaging={'units_per_pack':5})
+        self.app.invoke('commerce_workspace_quote_save',dict(case_id=self.cid,quote_id='partial-public',
+            payload=fields,expected_revision=0,
+            expected_source_sha256=self.app.product_workspace.get(self.cid)['source_sha256'],
+            idempotency_key='partial-public-comparison'),'test')
+        value=self.compare(10);row=value['items'][0]
+        self.assertEqual(row['status'],'HOLD')
+        self.assertIsNone(row['goods_subtotal'])
+        self.assertEqual(row['provisional_order_units'],10)
+        self.assertEqual(row['provisional_extra_units'],0)
+        self.assertEqual(row['provisional_packages'],2)
+        self.assertEqual(row['provisional_goods_subtotal'],'40.00')
+        self.assertEqual(value['comparable_count'],0)
+        self.assertEqual(value['provisional_comparable_count'],1)
+        self.assertEqual(value['provisional_goods_comparison']['lowest_quote_ids'],['partial-public'])
+        self.assertNotIn('goods_comparison',value)
+
+    def test_compared_selection_binds_quantity_versions_and_survives_retry(self):
+        self.save('a',purchase_cost=18.8,moq=100)
+        self.save('b',purchase_cost=17.9,moq=200)
+        self.assertEqual(self.compare(200)['goods_comparison']['lowest_quote_ids'],['b'])
+        value=self.compare(100)
+        self.assertEqual(value['goods_comparison']['gap_to_second'],'1700.00')
+        row=next(r for r in value['items'] if r['quote_id']=='a')
+        args=dict(case_id=self.cid,quote_id='a',quantity=100,expected_quote_sha256=row['sha256'],
+                  expected_comparison_sha256=value['comparison_sha256'],expected_source_sha256=value['source_sha256'],
+                  idempotency_key='batch-choice')
+        invoke=lambda **changes:self.app.invoke('commerce_workspace_quote_select',{**args,**changes},'test')
+        with self.assertRaisesRegex(ValueError,'comparison_changed'):invoke(quantity=200)
+        first=invoke()
+        self.assertEqual(first['id'],invoke()['id'])
+        with self.assertRaisesRegex(ValueError,'idempotency_conflict'):invoke(quantity=200)
+        data=self.app.product_workspace.get(self.cid)
+        decision=data['supply_decision']
+        self.assertEqual(decision['items'],value['items'])
+        self.assertEqual((decision['quantity'],decision['order_units'],decision['goods_subtotal']),(100,100,'1880.00'))
+        self.assertEqual(reads.projection('commerce_workspace_get',data)['supply_decision']['comparison_sha256'],value['comparison_sha256'])
+        target=dict(case_id=self.cid,platform='ozon',store_ref='ozon-live',market='RU')
+        pipeline=self.app.invoke('commerce_operating_pipeline_get',target,'test')
+        stages={stage['id']:stage for stage in pipeline['stages']}
+        self.assertEqual(stages['economics']['historical_batch']['goods_subtotal'],'1880.00')
+        replay=stages['sourcing']['next_actions'][-1]
+        self.assertEqual((replay['arguments']['quantity'],replay['effect']),(100,'read'))
+        other=self.app.invoke('commerce_operating_pipeline_get',{**target,'market':'KZ'},'test')
+        self.assertFalse(any('historical_batch' in stage for stage in other['stages']))
+        self.save('a',revision=1,purchase_cost=99)
+        self.assertEqual(self.app.product_workspace.get(self.cid)['supply_decision'],decision)
+        self.assertTrue(self.app.product_workspace.get(self.cid)['calculation']['stale'])
 
     def test_invalid_quantities_fail_in_the_backend(self):
         for quantity in (True,False,0,-1,1.5,'13',None,10**9+1):

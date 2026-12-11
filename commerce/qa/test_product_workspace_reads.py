@@ -20,17 +20,18 @@ class ProductPickerReads(unittest.TestCase):
         for case in cases:
             ident=case['id']
             documents[ident]={'fresh':True,'document':{'origin_ref':'private-export:ozon-'+ident,
+                'scope':{'subject_ref':ident,'platform':'ozon','store_ref':'ozon-live'},
                 'records':[{'key':'title','value':'产品 '+ident}]}}
         calls=[]
-        def listing(synthetic):
-            calls.append(synthetic)
-            return {'sources':[{'id':c['id'],'kind':'facts','scope':{
-                'subject_ref':c['id'],'platform':'ozon'}} for c in cases
-                if c['scope']['synthetic'] is synthetic], 'drafts':[]}
+        def fact_summaries(keys):
+            keys=list(keys)
+            calls.append(keys)
+            return {key:[{'id':key[2],'version':1,'kind':'facts','scope':{
+                'subject_ref':key[2],'platform':key[1]}}] for key in keys}
         workspace=ProductWorkspace.__new__(ProductWorkspace)
         workspace.org=SimpleNamespace(cases=lambda:deepcopy(cases))
-        workspace.service=SimpleNamespace(business=SimpleNamespace(listing=listing,
-            source=Mock(side_effect=lambda ident:deepcopy(documents[ident]))))
+        workspace.service=SimpleNamespace(business=SimpleNamespace(product_fact_summaries=fact_summaries,
+            source=Mock(side_effect=lambda ident,version:deepcopy(documents[ident]))))
         return workspace,cases,documents,calls
 
     def test_picker_does_not_rescan_all_business_sources_for_every_product(self):
@@ -39,8 +40,8 @@ class ProductPickerReads(unittest.TestCase):
         self.assertEqual([r['id'] for r in result['items']],[c['id'] for c in cases])
         self.assertEqual([r['name'] for r in result['items']],['产品 '+c['id'] for c in cases])
         self.assertFalse(result['external_execution_allowed'])
-        self.assertLessEqual(len(calls),2,'Read each real/synthetic source list once per request, not once per case')
-        self.assertEqual(set(calls),{False,True})
+        self.assertEqual(len(calls),1,'Read fact heads for all products in one batch')
+        self.assertEqual({key[0] for key in calls[0]},{False,True})
 
     def test_labels_keep_explicit_names_fallbacks_and_current_product_scope(self):
         workspace,cases,docs,calls=self.fixture(6)
@@ -48,18 +49,14 @@ class ProductPickerReads(unittest.TestCase):
         docs['case-1']['fresh']=False
         docs['case-2']['document']['origin_ref']='private-export:ozon-case-4'
         docs['case-3']['document']['records'][0]['value']=' '
-        original=workspace.service.business.listing
-        def listing(mode):
-            result=original(mode)
-            result['sources'].insert(0,{'id':'foreign','kind':'facts','scope':{'subject_ref':'case-4','platform':'amazon'}})
-            result['sources'].insert(0,{'id':'wrong-kind','kind':'reviews','scope':{'subject_ref':'case-5','platform':'ozon'}})
-            return result
-        workspace.service.business.listing=listing
+        docs['case-4']['document']['scope']['store_ref']='other-store'
         result=workspace.listing()
-        self.assertEqual([r['name']for r in result['items']],['明确商品名','SKU-1','SKU-2','SKU-3','产品 case-4','产品 case-5'])
+        self.assertEqual([r['name']for r in result['items']],['明确商品名','SKU-1','SKU-2','SKU-3','SKU-4','产品 case-5'])
         self.assertNotIn('case-0',[c.args[0]for c in workspace.service.business.source.call_args_list])
-        self.assertLessEqual(len(calls),2)
+        self.assertEqual(len(calls),1)
+        self.assertEqual({key[2] for key in calls[0]}, {c['id'] for c in cases[1:]})
         # Request-local reuse must not conceal a later source revision.
+        docs['case-4']['document']['scope']['store_ref']='ozon-live'
         docs['case-4']['document']['records'][0]['value']='新商品标题'
         self.assertEqual(workspace.listing()['items'][4]['name'],'新商品标题')
 
@@ -90,10 +87,10 @@ class CatalogReads(unittest.TestCase):
 
     def test_catalog_matches_individual_current_details_without_repeated_full_source_scans(self):
         before=self.app.catalog.listing()
-        with patch.object(self.app.business,'listing',wraps=self.app.business.listing)as scans:
+        with patch.object(self.app.business,'product_fact_summaries',wraps=self.app.business.product_fact_summaries)as scans:
             after=self.app.catalog.listing()
         self.assertEqual(after,before)
-        self.assertLessEqual(scans.call_count,2,'One source scan per real/synthetic scope for the whole catalog')
+        self.assertEqual(scans.call_count,1,'One batch for the whole catalog')
         for item in after['items']:
             detail=self.app.catalog.get(item['id'])
             for key,value in item.items():

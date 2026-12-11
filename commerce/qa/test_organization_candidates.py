@@ -24,6 +24,19 @@ class Candidates(unittest.TestCase):
         self.assertEqual(result['case']['scope']['origin'], 'research_candidate_not_inventory')
         self.assertEqual(self.create()['case']['id'], result['case']['id'])
         self.assertEqual(self.app.live.inventory_rows(), before)
+        record = fixtures.template('research')['record']
+        record.update(market='RU', language='en', source_url='https://example.com/candidate',
+                      captured_at=fixtures.now(), raw_excerpt='Synthetic candidate evidence.',
+                      category_rules_url='', category_rules_checked=False)
+        for value in record['fields'].values():
+            value.update(original='Synthetic candidate evidence.', zh='合成候选证据。',
+                         reviewed=True, locator='synthetic paragraph')
+        self.org.record(result['case']['id'], 'research', {
+            'record': record, 'sku': result['case']['scope']['sku'],
+            'row_key': result['case']['scope']['row_key'],
+        }, 'candidate-research')
+        self.assertEqual(next(stage for stage in self.org.board(result['case']['id'])['stages']
+                              if stage['id'] == 'S1')['status'], 'PASS')
 
     def test_updated_identity_conflicts_instead_of_overwriting(self):
         result = self.create(currency='RUB')

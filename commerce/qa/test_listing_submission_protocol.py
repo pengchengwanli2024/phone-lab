@@ -14,7 +14,12 @@ class SubmissionProtocol(unittest.TestCase):
  def test_body_uses_declared_units_exact_values_and_no_inventory_write(self):
   body=materialize(PAYLOAD,SCHEMA,dict(kind='new',attributes=[]));item=body['items'][0]
   self.assertEqual(item['depth'],100);self.assertEqual(item['vat'],'0.22');self.assertEqual(item['currency_code'],'CNY')
+  self.assertEqual(item['type_id'],20)
   self.assertNotIn('quantity',item);self.assertNotIn('source_ref',str(body));self.assertEqual(item['offer_id'],'SYN-PUBLISH')
+  from ozon_product_writer import validate_wire
+  validate_wire(body)
+  broken=copy.deepcopy(body);broken['items'][0].pop('type_id')
+  with self.assertRaisesRegex(ValueError,'invalid_body'):validate_wire(broken)
  def test_description_type_and_image_bounds_are_required(self):
   for key,value,issue in [('description_attribute_id',0,'description_attribute'),('vat','','vat'),('vat_source_ref','','vat_source_ref')]:
    p=copy.deepcopy(PAYLOAD);p['ozon']['publication'][key]=value;self.assertIn(issue,publication_issues(p,SCHEMA))

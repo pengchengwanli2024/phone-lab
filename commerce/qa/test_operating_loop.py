@@ -1,4 +1,5 @@
 """Operating loop: synthetic store, mocked model; no network or external action."""
+import copy
 from pathlib import Path
 import sys
 import time
@@ -40,6 +41,52 @@ class OperatingLoopTests(unittest.TestCase):
         with self.model(): self.app.agent_runtime.run_once()
         self.loop.advance(grant['id'])
         return grant, self.loop.get(grant['id'])['work'][0], first
+
+    def snapshot_db(self):
+        with self.app.core.db() as db:
+            return (db.execute('SELECT count(*),group_concat(status) FROM operating_loop_work').fetchone(),
+                    db.execute('SELECT group_concat(document) FROM operating_loop_grants').fetchone()[0], self.runs(), self.tasks())
+
+    def test_preview_predicts_what_advance_then_does_and_writes_nothing(self):
+        grant = self.grant()
+        before = self.snapshot_db()
+        nxt = self.loop.preview(grant['id'])
+        self.assertEqual(self.snapshot_db(), before, 'a preview must not write')
+        self.assertEqual((nxt['would'], nxt['stage_id'], nxt['owner']), ('ask_model', 'research', 'scout'))
+        self.assertFalse(nxt['external_execution_allowed'])
+        done = self.loop.advance(grant['id'])
+        self.assertEqual((done['reason'], done['dispatched']['stage_id']), (nxt['reason'], nxt['stage_id']))
+        # While that request is out, the preview says so instead of promising more.
+        self.assertEqual(self.loop.preview(grant['id'])['would'], 'none')
+        self.assertEqual(self.loop.preview(grant['id'])['reason'], 'work_in_flight')
+
+    def test_preview_matches_advance_for_waiting_states(self):
+        grant, work, _ = self.proposed()
+        nxt = self.loop.preview(grant['id'])
+        done = self.loop.advance(grant['id'])
+        self.assertEqual(nxt['reason'], done['reason'])
+        disabled = self.loop.grant_enable(grant['id'], self.loop.get(grant['id'])['grants'][0]['revision'], False)
+        self.assertEqual((self.loop.preview(grant['id'])['would'], self.loop.preview(grant['id'])['reason']), ('none', 'grant_disabled'))
+        self.assertIsNone(self.loop.preview(grant['id'])['next_check_at'])
+
+    def test_observe_preview_promises_a_gap_record_not_a_model_request(self):
+        grant = self.grant(level='observe')
+        nxt = self.loop.preview(grant['id'])
+        self.assertEqual(nxt['would'], 'record_gap')
+        done = self.loop.advance(grant['id'])
+        self.assertEqual(done['reason'], nxt['reason']);self.assertEqual(self.runs(), 0)
+        # Repeatedly: whatever the preview promises next is exactly what advance then reports.
+        for _ in range(4):
+            nxt = self.loop.preview(grant['id']);done = self.loop.advance(grant['id'])
+            self.assertEqual(nxt['reason'], done['reason'])
+            if nxt['would'] == 'none': break
+        self.assertEqual(self.runs(), 0)
+
+    def test_get_carries_the_preview_for_each_grant(self):
+        grant = self.grant()
+        view = self.loop.get()
+        self.assertEqual(view['grants'][0]['next']['would'], 'ask_model')
+        self.assertEqual(self.runs(), 0, 'reading the panel must not dispatch')
 
     def test_saved_grant_is_disabled_and_dispatches_nothing(self):
         grant = self.grant(enable=False)
@@ -83,6 +130,33 @@ class OperatingLoopTests(unittest.TestCase):
         grant = self.grant(stages=('economics',))
         self.assertEqual(self.loop.advance(grant['id'])['reason'], 'nothing_eligible')
         self.assertEqual(self.runs(), 0)
+
+    def test_explicit_parallel_limit_dispatches_independent_roles_and_unknown_still_blocks(self):
+        self.fixture.prepare_research()
+        grant = self.grant(stages=('sourcing', 'localization'), max_parallel=2)
+        snapshot=copy.deepcopy(self.app.operating_pipeline.get(**self.target,goal='launch'))
+        for stage in snapshot['stages']:
+            if stage['id'] in ('sourcing','localization'):
+                stage.update(blocked_by=[],required_for_goal=True,acceptance_status='needs_evidence',original_gates=[stage['id'].upper()])
+        created=[]
+        def create(**values):
+            run={'id':'synthetic-parallel-'+str(len(created)+1)};created.append(values);return run
+        with patch.object(self.app.operating_pipeline,'get',return_value=snapshot),patch.object(self.app.agent_runtime,'create',side_effect=create),patch.object(self.app.agent_runtime,'get',return_value={'status':'queued','result':{},'result_sha256':None}):
+            outcome = self.loop.advance(grant['id'])
+        self.assertEqual(len(outcome['dispatched_items']), 2)
+        self.assertEqual({item['stage_id'] for item in outcome['dispatched_items']}, {'sourcing', 'localization'})
+        self.assertEqual({item['owner'] for item in outcome['dispatched_items']}, {'sourcer', 'localizer'})
+        self.assertEqual(len(created), 2)
+        with patch.object(self.app.agent_runtime,'get',return_value={'status':'interrupted','result':{},'result_sha256':None}):
+            self.assertEqual(self.loop.advance(grant['id'])['reason'], 'unknown_requires_check')
+        self.assertEqual(len(created), 2)
+
+    def test_parallel_limit_is_bounded_and_defaults_to_one(self):
+        default = self.grant(enable=False)
+        self.assertEqual(default['max_parallel'], 1)
+        for value in (0, 5):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'operating_loop_invalid_grant'):
+                self.grant(max_parallel=value, enable=False, expected_revision=default['revision'])
 
     def test_proposal_waits_for_decision_and_unchanged_evidence_stays_idle(self):
         grant, work, _ = self.proposed()

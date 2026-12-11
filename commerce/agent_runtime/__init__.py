@@ -404,6 +404,7 @@ class AgentRuntime:
                 calls,answer=self.step(result,payload,observations)
                 trace.append({'event':'model_turn','turn':turn+1,'provider':str(result.get('provider','unknown'))[:100],'model':str(result.get('model','unknown'))[:160],
                               'elapsed_seconds':round(time.monotonic()-model_started,3),
+                              **({'usage':result['usage']}if isinstance(result.get('usage'),dict)else{}),
                               **({'input_budget':result['input_budget']}if isinstance(result.get('input_budget'),dict)else{})})
                 if answer is not None:
                     if followups and followups.has_pending_steer(ident) and turn<last_turn:

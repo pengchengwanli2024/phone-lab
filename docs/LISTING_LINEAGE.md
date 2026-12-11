@@ -41,9 +41,11 @@
 - 所有候选 `proof` 为空，因此引用它们的声明在审核里是 `needs_proof`；核对实物、水洗标或检测报告后补 `proof` 才能通过。源码型号文字是供货方陈述或图文推断，不证明本品实物。
 - Fact ID 按读取顺序生成，资料变化后会不同；写入正式文档后请固定 ID。
 
-传 `include_store_keywords: true` 时另附 **关键词候选**：读取当前店铺该 SKU 的真实搜索词快照（既有 `commerce_ozon_search_terms_search` 只读接口），去重并转成 `K-xxx`，各带快照 SHA、期间、query_index 和 unique_search_users。
+传 `include_store_keywords: true` 时另附 **关键词候选**：读取当前店铺该商品的真实搜索词快照（既有 `commerce_ozon_search_terms_search` 只读接口），去重后转成 `K-xxx`，各带快照 SHA、期间、query_index 和 unique_search_users。
 
-关键词候选的边界：这是**本店该 SKU 的平台搜索词快照，不是全平台热搜或独立市场需求**；空结果不等于零需求，用户数不能跨词相加。没有店铺 SKU 的商品返回 `no_store_sku` 且不生成候选。
+商品身份要跨两套编号：商品资料用货号（offer id，如 `MZ001e`），搜索词快照用平台商品 ID（如 `5707098465`）。工具先用货号查询，再从快照自带的商品行里解析出唯一对应的平台 ID，然后按该 ID 取词；**解析不到唯一对应就返回 `no_store_sku` / `ambiguous_store_sku` 且不生成候选，不猜**。返回的 `keyword_source` 同时给出 offer_id、platform_sku、快照 SHA 和期间，便于回查。
+
+关键词候选的边界：这是**本店该商品的平台搜索词快照，不是全平台热搜或独立市场需求**；空结果不等于零需求，用户数不能跨词相加。
 
 ## 审核规则
 

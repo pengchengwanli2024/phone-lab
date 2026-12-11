@@ -27,6 +27,17 @@ class ArticleBatches(unittest.TestCase):
                 self.app.intelligence.store.archive(db,row,time.time());db.execute('INSERT INTO intel_items VALUES (?,?,?)',(row['id'],source,json.dumps(row)))
         self.app.articles.fetcher=self.capture
 
+    def test_article_uses_configured_worker(self):
+        import os
+        doc = {'id': 'worker-check', 'source': 'fed', 'url': 'https://example.org/'}
+        with patch.dict(os.environ, COMMERCE_CRAWLER_PYTHON=str(Path(self.tmp.name)/'missing')):
+            with self.assertRaisesRegex(ValueError, 'article_crawler_setup_required'):
+                self.app.articles.capture(doc)
+        with patch.dict(os.environ, COMMERCE_CRAWLER_PYTHON=sys.executable), patch('intel_articles.subprocess.Popen', side_effect=OSError) as spawn:
+            with self.assertRaises(OSError):
+                self.app.articles.capture(doc)
+            self.assertEqual(spawn.call_args.args[0][0], sys.executable)
+
     def tearDown(self):
         if hasattr(self.app,'article_batches'):self.app.article_batches.stop()
         self.tmp.cleanup()

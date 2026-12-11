@@ -24,7 +24,7 @@ OPEN = ('waiting_input', 'awaiting_decision', 'failed', 'unknown')
 RUN_STATUS = {'queued': 'dispatched', 'running': 'dispatched', 'cancel_requested': 'dispatched',
               'awaiting_input': 'waiting_input', 'completed': 'completed', 'failed': 'failed',
               'cancelled': 'cancelled', 'interrupted': 'unknown', 'unknown': 'unknown'}
-LIMITS = {'grants': 50, 'runs_per_day': 12, 'check_interval_seconds': 60, 'failures_before_halt': 3,
+LIMITS = {'grants': 50, 'runs_per_day': 12, 'max_parallel': 4, 'check_interval_seconds': 60, 'failures_before_halt': 3,
           'work_listed': 100}
 LOCK = threading.RLock()
 
@@ -42,6 +42,7 @@ def definitions(schema, string):
                  'stages': {'type': 'array', 'items': ident, 'minItems': 1, 'maxItems': 14},
                  'level': {'type': 'string', 'enum': list(LEVELS)},
                  'max_runs_per_day': {'type': 'integer', 'minimum': 1, 'maximum': LIMITS['runs_per_day']},
+                 'max_parallel': {'type': 'integer', 'minimum': 1, 'maximum': LIMITS['max_parallel']},
                  'expires_at': {'type': 'number'}, 'expected_revision': revision},
                 ['target', 'goal', 'stages', 'level', 'max_runs_per_day', 'expected_revision'])),
         ('commerce_operating_loop_grant_enable', '明确启停经营回路授权；停用只阻止后续派发，不撤回已发出的请求',
@@ -94,11 +95,13 @@ class OperatingLoop:
         db.execute('INSERT INTO operating_loop_grants VALUES (?,?) ON CONFLICT(id) DO UPDATE SET document=excluded.document',
                    (grant['id'], canonical(grant)))
 
-    def grant_save(self, target, goal, stages, level, max_runs_per_day, expected_revision, expires_at=None):
+    def grant_save(self, target, goal, stages, level, max_runs_per_day, expected_revision, max_parallel=1, expires_at=None):
         from operating_pipeline import GOALS, STAGES
         if goal not in GOALS or level not in LEVELS:
             raise ValueError('operating_loop_invalid_grant')
         if type(max_runs_per_day) is not int or not 1 <= max_runs_per_day <= LIMITS['runs_per_day']:
+            raise ValueError('operating_loop_invalid_grant')
+        if type(max_parallel) is not int or not 1 <= max_parallel <= LIMITS['max_parallel']:
             raise ValueError('operating_loop_invalid_grant')
         known = [row[0] for row in STAGES]
         if (not isinstance(stages, list) or not stages or len(set(stages)) != len(stages)
@@ -124,6 +127,7 @@ class OperatingLoop:
             # Any change to scope of automation returns the grant to disabled.
             grant = {'id': ident, 'target': scope, 'goal': goal, 'stages': [s for s in known if s in stages],
                      'level': level, 'max_runs_per_day': max_runs_per_day, 'expires_at': expires_at,
+                     'max_parallel': max_parallel,
                      'enabled': False, 'halted_reason': None, 'revision': expected_revision + 1,
                      'created': old['created'] if old else now, 'updated': now}
             self._store_grant(db, grant)
@@ -148,7 +152,8 @@ class OperatingLoop:
 
     @staticmethod
     def _present_grant(grant):
-        return {**grant, 'active': bool(grant['enabled'] and (grant['expires_at'] is None or grant['expires_at'] > time.time())),
+        return {**grant, 'max_parallel': grant.get('max_parallel', 1),
+                'active': bool(grant['enabled'] and (grant['expires_at'] is None or grant['expires_at'] > time.time())),
                 'external_execution_allowed': False}
 
     # ---- work items ---------------------------------------------------
@@ -242,9 +247,13 @@ class OperatingLoop:
             return {'dispatched': None, 'reason': 'grant_expired'}
         for work_id in pending:  # crash between insert and dispatch: same key, same run
             return {'dispatched': self._dispatch(work_id), 'reason': 'resumed_pending'}
-        if counts.get('dispatched') or counts.get('unknown'):
-            # One executor at a time; an unknown result is checked before more work.
-            return {'dispatched': None, 'reason': 'unknown_requires_check' if counts.get('unknown') else 'work_in_flight'}
+        active = counts.get('pending', 0) + counts.get('dispatched', 0)
+        max_parallel = grant.get('max_parallel', 1)
+        if counts.get('unknown'):
+            # Any unknown result is checked before more work, even when slots remain.
+            return {'dispatched': None, 'reason': 'unknown_requires_check'}
+        if active >= max_parallel:
+            return {'dispatched': None, 'reason': 'work_in_flight'}
         snapshot = self.service.operating_pipeline.get(**grant['target'], goal=grant['goal'])
         if grant['level'] == 'prepare':
             local = self._local_calculation(grant, snapshot, at)
@@ -387,9 +396,17 @@ class OperatingLoop:
     # ---- public operations -------------------------------------------
     def advance(self, grant_id):
         with self.core.db() as db:
-            self._grant(db, grant_id)
-        outcome = self._advance(grant_id, time.time())
-        return {**outcome, 'external_execution_allowed': False, 'view': self.get(grant_id)}
+            grant = self._grant(db, grant_id)
+        outcomes = []
+        for _ in range(grant.get('max_parallel', 1)):
+            outcome = self._advance(grant_id, time.time())
+            outcomes.append(outcome)
+            if outcome['reason'] not in ('dispatched', 'resumed_pending', 'recorded_gap_without_executor', 'calculated_locally'):
+                break
+        outcome = outcomes[0]
+        dispatched = [item['dispatched'] for item in outcomes if item.get('dispatched')]
+        return {**outcome, 'dispatched_items': dispatched, 'outcomes': outcomes,
+                'external_execution_allowed': False, 'view': self.get(grant_id)}
 
     def tick(self, at=None):
         """Background entry: each enabled grant is examined at most once a minute."""
@@ -401,7 +418,10 @@ class OperatingLoop:
                 continue
             self._checked[grant['id']] = at
             try:
-                self._advance(grant['id'], at)
+                for _ in range(grant.get('max_parallel', 1)):
+                    outcome = self._advance(grant['id'], at)
+                    if outcome['reason'] not in ('dispatched', 'resumed_pending', 'recorded_gap_without_executor', 'calculated_locally'):
+                        break
             except ValueError:
                 continue  # one unreadable target never blocks other grants
 
@@ -448,6 +468,67 @@ class OperatingLoop:
             self._store_work(db, work)
         return {'work': self._public(work), 'reused': False, 'resubmitted': False}
 
+    def preview(self, grant_id, at=None):
+        """What the next automatic step for this grant would be, and why. Read-only.
+
+        Mirrors the order of _advance without inserting, superseding or
+        dispatching anything, so the operator sees the next action before it
+        happens. 'would' is one of: none, ask_model, record_gap, calculate_locally.
+        """
+        at = time.time() if at is None else at
+        with self.core.db() as db:
+            grant = self._grant(db, grant_id)
+            counts = dict(db.execute('SELECT status,count(*) FROM operating_loop_work WHERE grant_id=? GROUP BY status', (grant_id,)))
+            today = db.execute("SELECT count(*) FROM operating_loop_work WHERE grant_id=? AND created>? "
+                               "AND json_extract(document,'$.run_id') IS NOT NULL", (grant_id, at - 86400)).fetchone()[0]
+            seen = {(r[0], r[1]) for r in db.execute('SELECT stage_id,basis_sha256 FROM operating_loop_work WHERE grant_id=?', (grant_id,))}
+            undecided = {r[0] for r in db.execute(
+                "SELECT stage_id FROM operating_loop_work WHERE grant_id=? AND status='awaiting_decision'", (grant_id,))}
+        def result(would, reason, stage=None):
+            return {'grant_id': grant_id, 'would': would, 'reason': reason, 'stage_id': stage and stage['id'],
+                    'stage_name': stage and stage['name'], 'owner': stage and stage['owner'],
+                    'next_check_at': None if not grant['enabled'] else (self._checked.get(grant_id, 0) + LIMITS['check_interval_seconds']),
+                    'runs_today': today, 'max_runs_per_day': grant['max_runs_per_day'],
+                    'active_count': counts.get('pending', 0) + counts.get('dispatched', 0),
+                    'max_parallel': grant.get('max_parallel', 1), 'external_execution_allowed': False}
+        if not grant['enabled']:
+            return result('none', 'halted_consecutive_failures' if grant.get('halted_reason') else 'grant_disabled')
+        if grant['expires_at'] is not None and grant['expires_at'] <= at:
+            return result('none', 'grant_expired')
+        active = counts.get('pending', 0) + counts.get('dispatched', 0)
+        max_parallel = grant.get('max_parallel', 1)
+        if counts.get('pending'):
+            return result('ask_model', 'resumed_pending')
+        if counts.get('unknown'):
+            return result('none', 'unknown_requires_check')
+        if active >= max_parallel:
+            return result('none', 'work_in_flight')
+        snapshot = self.service.operating_pipeline.get(**grant['target'], goal=grant['goal'])
+        if grant['level'] == 'prepare':
+            for stage in snapshot['stages']:
+                if stage['id'] not in grant['stages'] or stage['acceptance_status'] != 'needs_calculation':
+                    continue
+                action = next((a for a in stage['next_actions'] if a['tool'] == 'commerce_workspace_calculate'
+                               and a['callable'] and a['effect'] == 'local_prepare'), None)
+                if action and action['arguments'].get('case_id') == grant['target']['case_id']:
+                    basis = digest(canonical({'calculate': action['arguments'], 'stage': stage['id']}))
+                    if (stage['id'], basis) not in seen:
+                        return result('calculate_locally', 'calculated_locally', stage)
+        eligible = [s for s in snapshot['stages'] if s['id'] in grant['stages'] and s['required_for_goal']
+                    and s['acceptance_status'] != 'prepared' and not s['blocked_by']]
+        held = None
+        for stage in eligible:
+            if stage['id'] in undecided:
+                held = held or 'awaiting_your_decision';continue
+            executable = grant['level'] == 'prepare' and bool(stage['original_gates'])
+            basis = self._basis(snapshot, stage, executable)
+            if (stage['id'], basis) in seen:
+                continue
+            if executable and today >= grant['max_runs_per_day']:
+                held = held or 'daily_limit';continue
+            return result('ask_model' if executable else 'record_gap', 'dispatched' if executable else 'recorded_gap_without_executor', stage)
+        return result('none', held or ('no_new_evidence' if eligible else 'nothing_eligible'))
+
     def get(self, grant_id=None):
         with self.core.db() as db:
             grants = [json.loads(r[0]) for r in db.execute('SELECT document FROM operating_loop_grants ORDER BY id')]
@@ -466,12 +547,16 @@ class OperatingLoop:
             except ValueError:
                 # e.g. the case belongs to another store connection; never guess a name.
                 view.update(case_label=None, case_available=False, synthetic=False)
+            try:
+                view['next'] = self.preview(grant['id'])
+            except ValueError:
+                view['next'] = None  # unreadable target: say nothing rather than guess
             presented.append(view)
         return {'schema': 'commerce-operating-loop-v1', 'grants': presented,
                 'stage_catalog': [{'id': row[0], 'name': row[1], 'owner': row[2], 'executable': bool(row[3]),
                                    'depends_on': list(row[4])} for row in STAGES],
                 'work': work, 'work_truncated': len(rows) > LIMITS['work_listed'],
                 'needs_attention': [w for w in work if w['status'] in OPEN],
-                'levels': {'observe': '只记录缺项与负责人，不调用模型', 'prepare': '按阶段负责人发起一次有界只读模型分析，建议待人工决定；已保存的成本参数变化时用确定性计算器重算'},
+                'levels': {'observe': '只记录缺项与负责人，不调用模型', 'prepare': '按阶段负责人发起有界只读模型分析，建议待人工决定；显式并行上限控制独立阶段同时请求数；已保存的成本参数变化时用确定性计算器重算'},
                 'limits': LIMITS, 'external_execution_allowed': False,
                 'semantics': 'work_completion_is_not_business_completion'}

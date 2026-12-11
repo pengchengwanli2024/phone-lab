@@ -7,10 +7,16 @@
 .r-app .r-sidebar .r-nav-link{justify-content:flex-start;min-height:40px!important;padding:8px 10px!important;font-size:14px!important;gap:12px}
 .r-sidebar>nav{flex:none;overflow:visible}
 .r-sidebar>.r-workspace-navigation{flex:1;min-height:0;overflow:auto;padding-top:12px;border-top:1px solid var(--ui-color-border)}
-.r-workspace-navigation details{margin:0 0 4px}
-.r-workspace-navigation summary{font-size:12px;padding:9px 10px;color:var(--ui-color-muted);font-weight:600}
-.r-workspace-navigation details>div{padding:0 0 6px 8px}
-.r-workspace-link{background:transparent;width:100%;border:0;border-radius:var(--ui-radius-control);padding:8px 10px;justify-content:flex-start;text-align:left;font-size:13px;min-height:36px;color:var(--ui-color-text)}
+.r-workspace-navigation details{margin:0 0 6px}
+.r-workspace-navigation summary{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:8px 10px;border-radius:var(--ui-radius-control);color:var(--ui-color-muted);font-weight:600;cursor:pointer;list-style:none}
+.r-workspace-navigation summary::-webkit-details-marker{display:none}
+.r-workspace-navigation summary:hover{color:var(--ui-color-text);background:var(--ui-color-surface-alt)}
+.r-workspace-navigation summary .r-icon{color:var(--ui-color-muted);transition:transform .16s ease}
+.r-workspace-navigation summary .r-icon svg{width:14px;height:14px}
+.r-workspace-navigation details[open]>summary{color:var(--ui-color-text)}
+.r-workspace-navigation details[open]>summary .r-icon{transform:rotate(180deg)}
+.r-workspace-navigation details>div{display:grid;gap:2px;padding:4px 0 6px 8px}
+.r-workspace-link{background:transparent;width:100%;border:0;border-radius:var(--ui-radius-control);padding:7px 10px;justify-content:flex-start;text-align:left;font-size:13px;min-height:34px;color:var(--ui-color-text)}
 .r-workspace-link[aria-current=page]{color:var(--ui-color-brand);background:var(--ui-color-brand-soft);font-weight:600}
 .r-app>.r-topbar,.r-app.r-hosted>.r-topbar{grid-column:2;gap:16px;padding:6px 22px;min-width:0}
 .r-topbar-location{display:flex;gap:10px;align-items:center;min-width:0;white-space:nowrap;font-size:14px}
@@ -24,6 +30,7 @@
 .r-app>.r-work-area,.r-app.r-hosted>.r-work-area{grid-column:2;grid-template-columns:minmax(0,1fr);padding:0;gap:0}
 .r-app .r-work-area.with-assistant{grid-template-columns:minmax(0,1fr) 10px var(--r-chat-width,360px);padding:0 10px 10px 0}
 .r-work-area>.r-main,.r-work-area.with-assistant>.r-main{grid-column:1;grid-row:1;border:0;border-radius:0;background:var(--ui-color-canvas)}
+.r-main>.r-approved-product{flex:1 1 0;height:auto;min-height:0}
 .r-work-area>.r-shared-assistant{grid-column:3;grid-row:1;margin-top:10px;height:calc(100% - 10px)}
 .r-work-area>.r-chat-splitter{grid-column:2;grid-row:1}
 .r-business-nav,.r-hosted .r-business-nav{display:none}
@@ -38,6 +45,16 @@
 .r-command-search>.r-footnote{margin:10px 0;flex:none}
 .r-command-search .r-finder-list{flex:1;min-height:0;max-height:none;overflow:auto;align-content:start;scrollbar-gutter:stable}
 .r-command-search .r-finder-list button{min-height:48px;flex:none;justify-content:space-between;gap:16px}
+.r-command-search>.r-finder-list{flex:0 1 auto;max-height:180px}
+.r-object-search{display:flex;flex:1;min-height:0;flex-direction:column;border-top:1px solid var(--ui-color-border);padding-top:12px}
+.r-object-search-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.r-object-search-heading h3{font-size:13px;margin:0;line-height:1.5}
+.r-object-search-heading>span{font-size:12px;color:var(--ui-color-muted)}
+.r-object-results{flex:1;overflow:auto}
+.r-object-results .r-object-result{align-items:flex-start;text-align:left}
+.r-object-result-copy{display:grid;min-width:0;gap:4px}
+.r-object-result-copy strong{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.r-object-result-copy small{font-size:12px;line-height:1.6;color:var(--ui-color-muted);overflow-wrap:anywhere}
 @media(max-width:1023px){
  .r-app,.r-app.r-hosted{grid-template-columns:minmax(0,1fr)}
  .r-app>.r-sidebar,.r-app.r-hosted>.r-sidebar{display:none}
@@ -57,6 +74,7 @@
  .r-compact-page-navigation label{font-size:12px;color:var(--ui-color-muted);white-space:nowrap}
  .r-compact-page-navigation select{flex:1;min-width:0;min-height:40px;font-size:14px}
  .r-app[data-keyboard-open=true] .r-business-nav{display:none}
+ .r-command-search>.r-finder-list{max-height:146px}
 }
 @media(max-width:600px){
  .r-top-controls{gap:4px}
@@ -64,9 +82,47 @@
  .r-assistant-toggle>.r-assistant-label,.r-data-scope,.r-phone-toggle{display:none!important}
  .r-topbar-location{flex:1}
  .r-topbar-location>strong{font-size:14px}
- .r-top-controls .r-theme-control{max-width:82px}
- .r-top-controls select{width:82px;max-width:82px}
+ .r-top-controls .r-theme-control{width:44px;min-width:44px;max-width:44px}
+ .r-top-controls .r-theme-control select{width:44px;max-width:44px}
  .r-bound-workbar{padding:8px 14px 0}
 }
 @media(pointer:coarse){.r-workspace-link,.r-workspace-navigation summary{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.r-command-search *{scroll-behavior:auto!important}}
+
+/* Brand, primary destinations and the current page share one navigation rhythm. */
+.r-app .r-sidebar .r-brand>span {background:var(--ui-color-brand);color:var(--ui-color-on-brand);border-radius:var(--ui-radius-card)}
+.r-app .r-sidebar .r-brand strong {font-size:19px;letter-spacing:-.04em}
+.r-app .r-sidebar .r-nav-link {position:relative}
+.r-app .r-sidebar .r-nav-link[aria-current=page]::before {content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--ui-color-brand)}
+.r-app .r-sidebar .r-workspace-link[aria-current=page] {background:var(--ui-color-brand-soft);color:var(--ui-color-brand)}
+
+/* Continuous 5-step product workflow bar across discovery -> product -> cost -> creative -> listing. */
+.r-stage-ribbon{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:8px 24px;background:var(--ui-color-surface);border-bottom:1px solid var(--ui-color-border);overflow-x:auto;scrollbar-width:thin}
+.r-stage-ribbon ol{display:flex;align-items:center;gap:4px;list-style:none;margin:0;padding:0;min-width:0}
+.r-stage-ribbon li{display:inline-flex;align-items:center;gap:4px;flex:none}
+.r-stage-ribbon li button{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;background:transparent;border-radius:var(--ui-radius-button);padding:5px 10px;min-height:32px;font-size:12px;font-weight:500;color:var(--ui-color-muted);white-space:nowrap}
+.r-stage-ribbon li button:hover{background:var(--ui-color-surface-alt);color:var(--ui-color-text)}
+.r-stage-ribbon li.is-active button{background:var(--ui-color-brand-soft);border-color:color-mix(in srgb,var(--ui-color-brand) 22%,transparent);color:var(--ui-color-brand);font-weight:600}
+.r-stage-ribbon li.is-past button{color:var(--ui-color-text)}
+.r-stage-step-num{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:600;background:var(--ui-color-surface-alt);color:var(--ui-color-muted);border:1px solid var(--ui-color-border)}
+.r-stage-ribbon li.is-active .r-stage-step-num{background:var(--ui-color-brand);color:var(--ui-color-on-brand);border-color:var(--ui-color-brand)}
+.r-stage-ribbon li.is-past .r-stage-step-num{background:var(--ui-color-brand-soft);color:var(--ui-color-brand);border-color:color-mix(in srgb,var(--ui-color-brand) 30%,transparent)}
+.r-stage-sep{display:inline-flex;color:var(--ui-color-border)}
+.r-stage-sep svg{width:13px;height:13px}
+.r-stage-context{flex:none;font-size:12px;color:var(--ui-color-brand);background:var(--ui-color-brand-soft);padding:4px 10px;border-radius:999px;font-weight:500;white-space:nowrap}
+@media(max-width:767px){.r-stage-ribbon{display:none}}
+
+/* In-page sub-tabs for consolidated business hubs. */
+.r-hub-subtabs{display:flex;align-items:center;gap:4px;flex:none;padding:8px 24px;background:var(--ui-color-surface);border-bottom:1px solid var(--ui-color-border);overflow-x:auto;scrollbar-width:thin}
+.r-hub-subtab{display:inline-flex;align-items:center;border:1px solid transparent;background:transparent;border-radius:var(--ui-radius-control);padding:6px 12px;min-height:32px;font-size:13px;font-weight:500;color:var(--ui-color-muted);white-space:nowrap}
+.r-hub-subtab:hover{background:var(--ui-color-surface-alt);color:var(--ui-color-text)}
+.r-hub-subtab[aria-current=page]{background:var(--ui-color-brand-soft);border-color:color-mix(in srgb,var(--ui-color-brand) 22%,transparent);color:var(--ui-color-brand);font-weight:600}
+
+/* Secondary / absorbed routes tucked discreetly inside each sidebar section. */
+.r-workspace-more{margin:4px 0 0;border-top:1px dashed var(--ui-color-border);padding-top:4px}
+.r-workspace-more>summary{font-size:11px;font-weight:500;padding:6px 8px;color:var(--ui-color-muted)}
+.r-workspace-more>div{padding:2px 0 2px 4px}
+.r-workspace-more .r-workspace-link{font-size:12px;min-height:30px;padding:5px 8px;color:var(--ui-color-muted)}
+.r-workspace-more .r-workspace-link[aria-current=page]{color:var(--ui-color-brand)}
+
+.r-work-area[inert]{pointer-events:none}

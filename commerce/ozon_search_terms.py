@@ -18,7 +18,7 @@ import ozon_reader
 PATHS = {'products': '/v1/analytics/product-queries', 'details': '/v1/analytics/product-queries/details'}
 SOURCE = 'own_store_product_queries_not_global_hotterms'
 READ_ONLY = {'commerce_ozon_search_terms_status', 'commerce_ozon_search_terms_search'}
-MAX_PRODUCTS, PAGE_SIZE, MAX_PAGES = 100, 100, 5
+MAX_PRODUCTS, BATCH_SKUS, PAGE_SIZE, MAX_PAGES = 1000, 100, 100, 5
 
 
 def definitions(schema, string):
@@ -220,25 +220,29 @@ class OzonSearchTerms:
                 if job['status'] != 'queued':return
                 job['status'] = 'running';self._save(db, job)
             all_rows = {};periods = {}
+            all_skus = list(scope['sku_bindings'])
+            sku_batches = [all_skus[i:i + BATCH_SKUS] for i in range(0, len(all_skus), BATCH_SKUS)]
             for resource in PATHS:
-                collected = [];seen = set();metadata = None
-                for page in range(MAX_PAGES):
-                    body = {**job['period'], 'page': page, 'page_size': PAGE_SIZE, 'skus': list(scope['sku_bindings']),
-                            'sort_by': 'BY_SEARCHES', 'sort_dir': 'DESCENDING'}
-                    if resource == 'details':body['limit_by_sku'] = 15
-                    raw, receipt = self._read(ident, config, scope, resource, body)
-                    rows, total, page_count = self._page(raw, resource, job['period'], scope['sku_bindings'])
-                    if metadata is not None and metadata != (total, page_count):raise ValueError('ozon_query_pagination_changed')
-                    metadata = (total, page_count)
-                    if page + 1 < page_count and len(rows) != PAGE_SIZE:raise ValueError('ozon_query_pagination_incomplete')
-                    for row in rows:
-                        identity = (identifier(row['sku']), row['query']) if resource == 'details' else identifier(row['sku'])
-                        if identity in seen:raise ValueError('ozon_query_duplicate_row')
-                        seen.add(identity);collected.append(row)
-                    if page + 1 >= page_count:
-                        if len(collected) != total:raise ValueError('ozon_query_pagination_incomplete')
-                        break
-                else:raise ValueError('ozon_query_pagination_limit')
+                collected = [];seen = set()
+                for batch_skus in sku_batches:
+                    batch_set = set(batch_skus);metadata = None;batch_collected = 0
+                    for page in range(MAX_PAGES):
+                        body = {**job['period'], 'page': page, 'page_size': PAGE_SIZE, 'skus': batch_skus,
+                                'sort_by': 'BY_SEARCHES', 'sort_dir': 'DESCENDING'}
+                        if resource == 'details':body['limit_by_sku'] = 15
+                        raw, receipt = self._read(ident, config, scope, resource, body)
+                        rows, total, page_count = self._page(raw, resource, job['period'], batch_set)
+                        if metadata is not None and metadata != (total, page_count):raise ValueError('ozon_query_pagination_changed')
+                        metadata = (total, page_count)
+                        if page + 1 < page_count and len(rows) != PAGE_SIZE:raise ValueError('ozon_query_pagination_incomplete')
+                        for row in rows:
+                            identity = (identifier(row['sku']), row['query']) if resource == 'details' else identifier(row['sku'])
+                            if identity in seen:raise ValueError('ozon_query_duplicate_row')
+                            seen.add(identity);collected.append(row);batch_collected += 1
+                        if page + 1 >= page_count:
+                            if batch_collected != total:raise ValueError('ozon_query_pagination_incomplete')
+                            break
+                    else:raise ValueError('ozon_query_pagination_limit')
                 all_rows[resource] = collected;periods[resource] = raw['analytics_period']
             with self.live.config_lock, self.core.atomic(reuse=True) as db:
                 self._check(config, scope);current = self._job(db, ident)

@@ -16,6 +16,15 @@ ROOT=Path(__file__).resolve().parent
 STATE=Path(os.environ.get('COMMERCE_STATE',str(ROOT.parent/'.commerce-state'))).resolve()
 PORT=int(os.environ.get('COMMERCE_PORT','38731'))
 if not 1 <= PORT <= 65535:raise ValueError('invalid_commerce_port')
+_DEFAULT_URLOPEN=urllib.request.urlopen
+_LOOPBACK_OPENER=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def open_loopback(req,*,timeout):
+    """Talk directly to 127.0.0.1 even when HTTP_PROXY/HTTPS_PROXY is set."""
+    if urllib.request.urlopen is not _DEFAULT_URLOPEN:
+        return urllib.request.urlopen(req,timeout=timeout)
+    return _LOOPBACK_OPENER.open(req,timeout=timeout)
 
 
 def token():
@@ -34,8 +43,8 @@ def request(tool,args,client='local',*,timeout=None):
     data=json.dumps({'tool':tool,'arguments':args,'client':client}).encode()
     req=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/invoke',data=data,headers={'Content-Type':'application/json','Authorization':'Bearer '+token()})
     try:
-        timeout=timeout if timeout is not None else {'commerce_web_search':35,'commerce_web_read':95,'commerce_product_evidence_sourcing_search':35,'commerce_product_evidence_sourcing_preview':35,'commerce_assistant_speech':45,'commerce_extension_tools_discover':30}.get(tool,15)
-        with urllib.request.urlopen(req,timeout=timeout)as r:return json.load(r)
+        timeout=timeout if timeout is not None else {'commerce_web_search':35,'commerce_web_read':95,'commerce_product_evidence_sourcing_search':35,'commerce_product_evidence_sourcing_preview':35,'commerce_assistant_speech':45,'commerce_extension_tools_discover':30,'commerce_backup_restore_drill':130}.get(tool,15)
+        with open_loopback(req,timeout=timeout)as r:return json.load(r)
     except urllib.error.HTTPError as exc:
         try:
             try:code=json.loads(exc.read(4096)).get('error','commerce_request_failed')
@@ -46,7 +55,7 @@ def request(tool,args,client='local',*,timeout=None):
 
 def health():
     req=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/health',headers={'Authorization':'Bearer '+token()})
-    with urllib.request.urlopen(req,timeout=2)as response:
+    with open_loopback(req,timeout=2)as response:
         value=json.load(response)
     if value.get('service')!='commerce-backend' or value.get('version')!='0.1.0':raise ValueError('unexpected_service')
     return value

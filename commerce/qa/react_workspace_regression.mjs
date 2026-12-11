@@ -16,12 +16,17 @@ import { listingSchemaChecks } from './listing_schema_checks.mjs';
 import { listingReleaseChecks } from './listing_release_checks.mjs';
 import { costScenarioChecks } from './cost_scenario_checks.mjs';
 import { listingActionsChecks } from './listing_actions_checks.mjs';
-import { listingSubmissionChecks } from './listing_submission_checks.mjs';
+import { firstTrialCheck, listingSubmissionChecks, ownerResolutionCheck } from './listing_submission_checks.mjs';
 import { ownerReviewChecks } from './owner_review_checks.mjs';
 
 const commerce = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const output = path.resolve(process.env.QA_OUTPUT_DIR || path.join(commerce, '../.commerce-state/verification/react-regression'));
 await mkdir(output, { recursive: true });
+const submissionMode = process.env.QA_SUBMISSION_ONLY === '1';
+const submissionUnknown = submissionMode && process.env.COMMERCE_QA_SUBMISSION_UNKNOWN === '1';
+const firstTrialLaunch = submissionMode && process.env.COMMERCE_QA_FIRST_TRIAL_LAUNCH === '1';
+const submissionVariant = firstTrialLaunch ? 'first-trial' : submissionUnknown ? 'unknown' : 'known';
+const reportFile = submissionMode ? `listing-submission-${submissionVariant}-browser.json` : 'react-workspace-regression.json';
 const manifestPath = path.join(commerce, 'web/workbench.sources.json');
 const manifestHash = () => readFile(manifestPath).then(body => createHash('sha256').update(body).digest('hex'));
 const candidate = await manifestHash();
@@ -102,6 +107,18 @@ try {
     external.push(new URL(url).origin); return route.abort();
   });
   page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const readyFrames = new WeakMap();
+    window.addEventListener('message', event => {
+      const message = event.data;
+      if (event.source && message?.type === 'commerce:workspace-ready' && typeof message.nonce === 'string') {
+        readyFrames.set(event.source, message.nonce);
+      }
+    });
+    window.workspaceReadyNonce = () => readyFrames.get(
+      document.querySelector('iframe[title="完整商品内容编辑"]')?.contentWindow,
+    );
+  });
   page.on('request', request => { const body = request.postData(); if (body?.includes('commerce_intel_')) intelTraffic.push(JSON.parse(body)); });
   await page.goto(origin + '/login?token=synthetic-workbench-preview');
   await page.goto(origin + `/workspace?host=harness&tab=workspace&case_id=${caseId}&demo=true`);
@@ -253,19 +270,21 @@ try {
   assert.equal(await page.locator('.r-shared-assistant[aria-busy="false"] #copilot-message').inputValue(), 'synthetic-unsent-product-draft');
   checks.push('Shared AI width persists through module navigation without a duplicate product assistant');
 
-  const productHtml = await page.locator('iframe[title="完整商品内容编辑"]').getAttribute('srcdoc');
-  const nonce = productHtml.match(/const nonce = '([^']+)', pending = new Map/)[1];
+  const nonce = await (await page.waitForFunction(() => window.workspaceReadyNonce())).jsonValue();
   const currentWidth = await page.locator('.r-work-area').evaluate(node => node.style.getPropertyValue('--r-chat-width'));
-  await page.evaluate(nonce => window.dispatchEvent(new MessageEvent('message', {
-    source: window, data: { type: 'commerce:workspace-chat-width', nonce, width: 600 },
-  })), nonce);
-  await product.locator('body').evaluate((_node, nonce) => {
-    parent.postMessage({ type: 'commerce:workspace-chat-width', nonce: 'wrong-scope', width: 600 }, '*');
-    for (const width of [-1, 961, NaN, Infinity, '640']) parent.postMessage({ type: 'commerce:workspace-chat-width', nonce, width }, '*');
-  }, nonce);
+  const navigateRequest = { type: 'commerce:workspace-navigate', nonce, tab: 'operations' };
+  await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { source: window, data })), navigateRequest);
+  await product.locator('body').evaluate((_node, request) => {
+    parent.postMessage({ ...request, nonce: 'wrong-scope' }, '*');
+    parent.postMessage({ type: 'commerce:workspace-chat-width', nonce: request.nonce, width: 600 }, '*');
+  }, navigateRequest);
   await page.waitForTimeout(100);
+  assert.ok(await page.locator('.r-app[data-module="workspace"]').isVisible());
   assert.equal(await page.locator('.r-work-area').evaluate(node => node.style.getPropertyValue('--r-chat-width')), currentWidth);
-  checks.push('Width bridge rejects a foreign source, wrong nonce and invalid width values');
+  await product.locator('body').evaluate((_node, request) => parent.postMessage(request, '*'), navigateRequest);
+  await page.locator('.r-app[data-module="operations"]').waitFor();
+  await find('workspace');
+  checks.push('Product bridge accepts navigation from the active frame with its nonce and rejects a foreign source and wrong nonce; the root owns assistant width');
 
   const after = await invoke('commerce_workspace_get', { case_id: caseId });
   assert.equal(after.source_sha256, original.source_sha256);
@@ -368,8 +387,16 @@ try {
   }
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   assert.equal(await manifestHash(), candidate, 'Candidate changed during regression');
-  const report = { status: 'Passed', synthetic: true, candidate_manifest_sha256: candidate, layout: 'Hosted layout over authenticated HTTP; this driver does not verify the native desktop host', checks, before, after: await inventory(), page_errors: errors, external_requests: external };
-  await writeFile(path.join(output, 'react-workspace-regression.json'), JSON.stringify(report, null, 2) + '\n');
+  const submissionState = submissionMode ? await (await fetch(origin + '/qa-submission')).json() : null;
+  const checkDetails = submissionMode ? [
+    { name: submissionUnknown ? 'unknown_result_never_replays_and_requires_fresh_proof' : 'known_task_receipt_submits_once', passed: true },
+    ...(submissionUnknown ? [{ name: 'owner_resolution_archives_original_capture', passed: checks.includes(ownerResolutionCheck) }] : []),
+    ...(firstTrialLaunch ? [{ name: 'first_trial_preserves_candidate_approvals_and_readback', passed: checks.includes(firstTrialCheck) }] : []),
+    { name: 'truthful_export_and_responsive_review', passed: true },
+    { name: 'older_service_hides_submission_controls', passed: true },
+  ] : undefined;
+  const report = { ...(submissionMode ? { schema: 'listing-submission-browser-v1', mode: submissionVariant, platformSubmissionVerified: false, realExternalNetworkUsed: false, qaSubmission: submissionState, checkDetails } : {}), status: 'Passed', synthetic: true, candidate_manifest_sha256: candidate, layout: 'Hosted layout over authenticated HTTP; this driver does not verify the native desktop host', checks, before, after: await inventory(), page_errors: errors, external_requests: external };
+  await writeFile(path.join(output, reportFile), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify(report));
 } catch (error) {
   await writeFile(path.join(output, 'isolated-server.log'), serverLog);
@@ -377,7 +404,7 @@ try {
   if (process.env.COMMERCE_QA_INTEL === '1' && page) {
     await writeFile(path.join(output, 'intel-traffic.json'), JSON.stringify({intelTraffic},null,2));
   }
-  await writeFile(path.join(output, 'react-workspace-regression.json'), JSON.stringify({ status: 'Failed', candidate_manifest_sha256: candidate, checks, error: error.message, page_errors: errors }, null, 2) + '\n');
+  await writeFile(path.join(output, reportFile), JSON.stringify({ ...(submissionMode ? { schema: 'listing-submission-browser-v1', mode: submissionVariant } : {}), status: 'Failed', candidate_manifest_sha256: candidate, checks, error: error.message, page_errors: errors }, null, 2) + '\n');
   throw error;
 } finally {
   await browser?.close();

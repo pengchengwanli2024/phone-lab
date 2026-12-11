@@ -18,6 +18,7 @@ from copilot.store_scope import arguments, workbench, projection
 from agent_runtime.policy import tool_menu, check_call, project
 from test_ops_alerts import observation, NOW
 from test_agent_runtime import answer,inspect
+from test_live_connections import batch, SECRET, HOOK
 
 
 class StoreScopedCopilot(unittest.TestCase):
@@ -103,6 +104,47 @@ class StoreScopedCopilot(unittest.TestCase):
         self.assertEqual([row['id'] for row in selected['products']],['first-listing'])
         self.assertEqual([row['id'] for row in live['products']],['live-case'])
         self.assertEqual([row['id'] for row in unassigned['products']],['unassigned-case'])
+
+    def test_selected_ozon_store_withdraws_old_snapshot_review_and_notification_state(self):
+        live = self.app.live
+        live.configure({'ozon_client_id': '123456', 'ozon_api_key': SECRET})
+        config = live.config()
+        connection = config['connection_id']
+        scope = source_id('live', 'ozon', 'RU', connection)
+        for kind in ('orders', 'stock'):
+            live._publish(connection, kind, batch(kind), config, False)
+        live.configure({'orders_scope_confirmed': True, 'stock_basis': 'present_minus_reserved',
+                        'basis_confirmed': True, 'feishu_webhook': HOOK, 'feishu_target_label': 'Synthetic group'})
+        with patch('feishu_sender.send', return_value={'outcome': 'confirmed', 'code': '0'}):
+            live.test_feishu()
+        config_update = {'feishu_received_confirmed': True, 'notifications_enabled': True}
+        live.configure(config_update)
+        with self.guarded():
+            before = workbench(self.app, store_scope=scope)
+        self.assertTrue(before['live']['orders_scope_confirmed'])
+        self.assertTrue(before['live']['notifications_enabled'])
+
+        live._publish(connection, 'orders', batch('orders', posting='SYN-SELECTED-REPLACEMENT'), live.config(), True)
+        with self.guarded(), patch('feishu_sender.send') as send:
+            routine = workbench(self.app, store_scope=scope)
+            send.assert_not_called()
+        # Routine order refresh keeps structural review policy active (no snapshot-SHA self-lock).
+        self.assertTrue(routine['live']['orders_scope_confirmed'])
+        self.assertTrue(routine['live']['notifications_enabled'])
+        # Structural lookback window drift must withdraw review confirmation and pause notifications.
+        live.configure({'lookback_days': 14})
+        before_read = self.snapshot()
+        with self.guarded(), patch('feishu_sender.send') as send:
+            after = workbench(self.app, store_scope=scope)
+            other = workbench(self.app, store_scope=self.a)
+            send.assert_not_called()
+        self.assertFalse(after['live']['orders_scope_confirmed'])
+        self.assertFalse(after['live']['notifications_enabled'])
+        self.assertEqual(after['live_alerts']['connection']['notification'], 'not_enabled')
+        self.assertEqual([row['order_id'] for row in after['live_alerts']['alerts']], ['SYN-SELECTED-REPLACEMENT'])
+        self.assertTrue(all(row['delivery'] == 'workbench_only' for row in after['live_alerts']['alerts']))
+        self.assertIsNone(other['live'])
+        self.assertEqual(self.snapshot(), before_read)
 
     def test_projection_excludes_global_catalog_labels_references_customer_ids_and_secrets(self):
         with self.guarded():view=workbench(self.app,store_scope=self.a)

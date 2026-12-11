@@ -1,5 +1,6 @@
 """Private article snapshots and translations bound to captured source revisions."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import threading
@@ -68,9 +69,12 @@ class Articles:
     def capture(self,doc):
         from collection_jobs import terminate
         from setup import environment
+        python = Path(os.environ.get('COMMERCE_CRAWLER_PYTHON', ROOT/'.local/crawlers/venv/bin/python'))
+        if not python.is_file() or not os.access(python, os.X_OK):
+            raise ValueError('article_crawler_setup_required')
         folder=self.directory/doc['id'];folder.mkdir(mode=0o700)
         output=folder/'capture.json'
-        command=[str(ROOT/'.local/crawlers/venv/bin/python'),str(ROOT/'crawlers/route_worker.py'),'--article',
+        command=[str(python),str(ROOT/'crawlers/route_worker.py'),'--article',
                  '--source',doc['source'],'--url',doc['url'],'--output',str(output)]
         with (folder/'worker.log').open('w') as log:
             child=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=log,stderr=log,env=environment(),start_new_session=True)

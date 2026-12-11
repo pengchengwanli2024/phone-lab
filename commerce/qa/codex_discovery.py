@@ -1,13 +1,16 @@
 """Real Codex app-server discovery, without sending a model turn."""
 import json
 import os
-import sys
 from pathlib import Path
 import select
+import shutil
 import subprocess
 import time
 
-p=subprocess.Popen([os.environ.get('CODEX_BIN','codex'),'app-server'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+codex = os.environ.get('CODEX_BIN') or shutil.which('codex')
+if not codex:
+    raise SystemExit('CODEX_BIN must point to the Codex executable')
+p=subprocess.Popen([codex,'app-server'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
 def call(ident,method,params):
     p.stdin.write(json.dumps({'id':ident,'method':method,'params':params})+'\n');p.stdin.flush()
     end=time.monotonic()+45
@@ -31,7 +34,7 @@ try:
     tools=server.get('tools',{})
     names=list(tools)if isinstance(tools,dict)else[t.get('name')for t in tools]
     if not any('commerce_status'in name for name in names):raise RuntimeError('commerce_status not discovered')
-    thread=call(3,'thread/start',{'cwd':str(Path(__file__).resolve().parents[2]),'ephemeral':True,'approvalPolicy':'never','sandbox':'workspace-write','config':{'mcp_servers':{'commerce':{'command':sys.executable,'args':[str(Path(__file__).resolve().parents[1]/'mcp_server.py'),'codex']}}}})
+    thread=call(3,'thread/start',{'cwd':str(Path(__file__).resolve().parents[2]),'ephemeral':True,'approvalPolicy':'never','sandbox':'workspace-write','config':{'mcp_servers':{'commerce':{'command':'/opt/homebrew/bin/python3','args':[str(Path(__file__).resolve().parents[1]/'mcp_server.py'),'codex']}}}})
     result=call(4,'mcpServer/tool/call',{'threadId':thread['thread']['id'],'server':'commerce','tool':'commerce_status','arguments':{}})
     if result.get('isError'):raise RuntimeError('native Codex commerce_status returned an error')
     status=result.get('structuredContent')or json.loads(result['content'][0]['text'])

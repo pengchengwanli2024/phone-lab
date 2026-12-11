@@ -2,6 +2,11 @@
 
 These adapters use the existing local Commerce copilot and SQLite run records. They do not instantiate another assistant or model worker. The HTTP transport must enforce the same local-user authentication and host/origin policy as the other Commerce routes. A client label is never authorization. This deployment has one local owner; it is not a multi-tenant delegation server.
 
+`commerce_protocol_status` is the single read-only negotiation surface for the
+pinned subsets below. It reports exact supported versions, fallback behaviour
+and the host-native-rendering verification gap. A client declaration is not
+verification, and an unsupported protocol is never silently substituted.
+
 ## A2UI 0.8
 
 Primary sources inspected:

@@ -77,6 +77,19 @@ test('reentering the same prepared snapshot keeps the current explicit source se
   assert.deepEqual(h.calls.map(([name])=>name),['commerce_business_list','commerce_business_list']);
 });
 
+test('opening and refreshing an order uses the same scoped source list',async()=>{
+  const h=await harness({api:(name,args)=>{
+    assert.equal(name,'commerce_business_list');
+    const match=args.order_source_scope?.subject_ref === 'SYN-1';
+    return {sources:match?[conversation,facts].map(summary):[],drafts:[]};
+  }});
+  await h.app.enterOrderSupport(prepared());
+  assert.match(h.app.view('support'),/Synthetic conversation/);
+  await h.action('refresh');
+  assert.match(h.app.view('support'),/Synthetic conversation/);
+  assert.deepEqual(h.calls.map(([,args])=>args),Array(2).fill({synthetic:true,order_source_scope:scope}));
+});
+
 test('missing sources retain the fixed order, and no source is automatically created',async()=>{
   const h=await harness({api:()=>({sources:[],drafts:[]})});await h.app.enterOrderSupport(prepared());
   const html=h.app.view('support');assert.match(html,/此订单暂无匹配资料/);assert.match(html,/ozon · synthetic-store · SYN-1/);assert.doesNotMatch(html,/undefined/);

@@ -36,7 +36,8 @@ export function placeProduct(product:BoardProduct,directory:TargetDirectory|null
   const targets=productTargets(product,directory),target=targets[0],scopes=product.case_ids.length;
   const base={product,caseId:target?.case_id||product.primary_case_id,target,others:Math.max(0,targets.length-1),scopes,step:null,blocker:'',stage:'',note:''};
   if(!directory)return {...base,column:'unread',note:'上架方案目录未读到'};
-  if(!target)return {...base,column:product.kind==='candidate'?'candidate':'unplanned',note:directory.complete?'':'上架方案目录未读全，可能另有方案'};
+  if(!target&&!directory.complete)return {...base,column:'unread',note:'上架方案目录未读全，打开商品核对目标'};
+  if(!target)return {...base,column:product.kind==='candidate'?'candidate':'unplanned'};
   const pipeline=pipelines[target.case_id];
   if(!pipeline)return {...base,column:'unread',note:'超出本次读取上限，打开商品查看'};
   if(pipeline.state!=='ready')return {...base,column:'unread',note:'阶段资料未读到，请刷新'};

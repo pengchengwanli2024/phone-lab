@@ -8,6 +8,7 @@ import math
 import re
 from operations_analysis import UNIT_FIELDS, RATES, unit_economics
 from research import canonical, digest
+from product_source_scope import is_ozon_catalog_fact, OZON_CATALOG_STORE
 from workflow_plan import validate_plan, preserve_graph
 
 FORMS = ('plan', 'cost', 'content', 'view')
@@ -18,14 +19,16 @@ def definitions(schema, string):
     guarded = {**selected, 'expected_source_sha256': string,
                'expected_revision': {'type': 'integer', 'minimum': 0}}
     return [
-        ('commerce_workspace_delivery_get','读取同一商品内容、图片交付和人工核对清单；不发布或批准平台操作',schema(selected,['case_id'])),
-        ('commerce_workspace_delivery_record','按当前产物版本保存待核清单或明确记录本地交付审阅；不代替负责人发布前核查或平台执行授权',schema({**selected,'expected_package_sha256':string,'expected_source_sha256':string,'expected_review_sha256':{'type':'string'},'checks':{'type':'object'},'decision':{'type':'string','enum':['save','reviewed','rejected']},'confirmed':{'type':'boolean'},'idempotency_key':string},['case_id','expected_package_sha256','expected_source_sha256','expected_review_sha256','checks','decision','confirmed','idempotency_key'])),
-        ('commerce_workspace_delivery_export','导出当前版本的私有内容、交付图片清单和审阅记录JSON；不上传或发布',schema({**selected,'expected_package_sha256':string},['case_id','expected_package_sha256'])),
+        ('commerce_workspace_delivery_get','读取同一商品的交付清单，可附带历史索引或原待查请求；不发布或批准平台操作',schema({**selected,'include_history':{'type':'boolean'},'include_pending':{'type':'boolean'}},['case_id'])),
+        ('commerce_workspace_delivery_operation_get','按商品与原请求编号查询交付审阅回执；不保存或重发',schema({**selected,'idempotency_key':string},['case_id','idempotency_key'])),
+        ('commerce_workspace_delivery_operation_close','确认原回执已读回，或明确放弃仍未保存的原请求；已保存的审阅保留',schema({**selected,'idempotency_key':string,'resolution':{'type':'string','enum':['acknowledge','discard_unsaved']}},['case_id','idempotency_key','resolution'])),
+        ('commerce_workspace_delivery_record','按产物版本保存本地交付清单或审阅，可保留原请求供重启恢复；不批准平台操作',schema({**selected,'expected_package_sha256':string,'expected_source_sha256':string,'expected_review_sha256':{'type':'string'},'checks':{'type':'object'},'decision':{'type':'string','enum':['save','reviewed','rejected']},'confirmed':{'type':'boolean'},'idempotency_key':string,'recoverable':{'type':'boolean'}},['case_id','expected_package_sha256','expected_source_sha256','expected_review_sha256','checks','decision','confirmed','idempotency_key'])),
+        ('commerce_workspace_delivery_export','导出当前私有交付清单，或按原审阅 ID 和摘要导出历史依据；不上传或发布',schema({**selected,'expected_package_sha256':string,'review_id':string,'expected_review_sha256':string},['case_id','expected_package_sha256'])),
         ('commerce_workspace_quotes','读取当前工作项报价、版本与缺项；不选择报价或采购',schema(selected,['case_id'])),
-        ('commerce_workspace_quote_compare','按明确需求件数、MOQ与整包装比较同工作项报价货款；保留版本与缺项，不选供应商或采购',schema({**selected,'quantity':{'type':'integer','minimum':1,'maximum':10**9}},['case_id','quantity'])),
+        ('commerce_workspace_quote_compare','按需求件数、MOQ与整包比较报价货款，保留原币和经核汇率；不选供应商或采购',schema({**selected,'quantity':{'type':'integer','minimum':1,'maximum':10**9}},['case_id','quantity'])),
         ('commerce_workspace_quote_save','按对象来源和报价修订保存操作者提供的报价；允许不完整资料，不创建采购',schema({**guarded,'quote_id':string,'payload':{'type':'object'},'idempotency_key':string},[*guarded,'quote_id','payload','idempotency_key'])),
-        ('commerce_workspace_quote_select','明确选择当前完整有效的同币种报价，交接原供应产物；不采购、不改库存',schema({**selected,'quote_id':string,'expected_quote_sha256':string,'expected_source_sha256':string,'idempotency_key':string},['case_id','quote_id','expected_quote_sha256','expected_source_sha256','idempotency_key'])),
-        ('commerce_workspace_list', '读取当前连接下的商品工作项；不创建任务或读取店铺', schema()),
+        ('commerce_workspace_quote_select','明确选用当前报价和适用的折算依据，交接本地采购成本；不采购、不改库存',schema({**selected,'quote_id':string,'expected_quote_sha256':string,'expected_source_sha256':string,'quantity':{'type':'integer','minimum':1,'maximum':10**9},'expected_comparison_sha256':{'type':'string','pattern':'^[a-f0-9]{64}$'},'idempotency_key':string},['case_id','quote_id','expected_quote_sha256','expected_source_sha256','idempotency_key'])),
+        ('commerce_workspace_list', '读取当前连接下的商品工作项，可附店铺引用；不创建任务或读取店铺', schema({'include_store_ref': {'type': 'boolean'}})),
         ('commerce_workspace_get', '读取商品当前工作项及可选研究任务的只读历史产物；不改商品创建归属或标记事实已核实', schema({**selected, 'research_task_id': string}, ['case_id'])),
         ('commerce_workspace_save', '按来源版本与草稿修订保存商品目标、测算输入或内容编辑；不自动执行模型或任务', schema({**guarded, 'form': {'type': 'string', 'enum': list(FORMS)}, 'payload': {'type': 'object'}}, [*guarded, 'form', 'payload'])),
         ('commerce_workspace_calculate', '使用已保存同币种参数测算并交接到原商品工作项；来源变化拒绝，不创建采购或平台动作', schema(guarded, list(guarded))),
@@ -45,49 +48,59 @@ class ProductWorkspace:
         self.delivery = DeliveryReview(self)
 
     def label(self,case,*,facts=None):
-        if not case['scope'].get('label'):
+        scope=case['scope']
+        if not scope.get('label') and scope.get('platform')=='ozon' and scope.get('origin')!='research_candidate_not_inventory':
             for source in self.facts(case) if facts is None else facts:
-                doc=self.service.business.source(source['id'])
-                if doc['fresh']and doc['document']['origin_ref']=='private-export:ozon-'+case['id']:
+                doc=self.service.business.source(source['id'],source['version'])
+                if doc['fresh'] and is_ozon_catalog_fact(doc['document'],case['id']):
                     title=next((r['value']for r in doc['document']['records']if r['key']=='title'),None)
                     if isinstance(title,str)and title.strip():return title
         return case['scope'].get('label') or case['scope'].get('sku') or '未命名商品'
 
-    def listing(self):
+    def listing(self, include_store_ref=False):
+        if type(include_store_ref) is not bool:
+            raise ValueError('workspace_invalid_store_projection')
         cases=self.org.cases()
-        # Reuse source metadata within this one read. Scanning every source and
-        # draft for every product can exceed the native bridge's response limit.
-        modes={c['scope'].get('synthetic') is True for c in cases if not c['scope'].get('label')}
-        facts={}
-        for mode in modes:
-            for source in self.service.business.listing(mode)['sources']:
-                if source['kind']=='facts':
-                    key=(mode,source['scope']['subject_ref'],source['scope']['platform'])
-                    facts.setdefault(key,[]).append(source)
-        return {'items': [{'id': c['id'], 'name': self.label(c,facts=facts.get((c['scope'].get('synthetic') is True,c['id'],c['scope'].get('platform')),[])), 'platform': c['scope'].get('platform'),
+        facts=self.facts_by_case(c for c in cases if not c['scope'].get('label'))
+        items=[{'id': c['id'], 'name': self.label(c,facts=facts.get(c['id'],[])), 'platform': c['scope'].get('platform'),
                            'market': c['scope'].get('market'), 'candidate': c['scope'].get('origin') == 'research_candidate_not_inventory',
-                           'synthetic': c['scope'].get('synthetic') is True} for c in cases],
-                'external_execution_allowed': False}
+                           'synthetic': c['scope'].get('synthetic') is True} for c in cases]
+        if include_store_ref and items:
+            with self.core.db() as db:
+                connections=dict(db.execute("SELECT id,connection FROM org_cases WHERE connection<>''"))
+            for item in items:
+                anchor=connections.get(item['id'])
+                item['store_ref']=OZON_CATALOG_STORE if anchor and item['platform']=='ozon' and item['market']=='RU' else anchor
+        return {'items': items, 'external_execution_allowed': False}
 
-    def facts(self, case, *, _sources=None):
-        # An explicit subject identity is required. Similar titles and SKU strings
-        # never join imported facts from another object or connection.
-        mode = case['scope'].get('synthetic') is True
-        # Only source heads are needed here; listing() would also read every draft.
-        sources=self.service.business.source_summaries(mode) if _sources is None else _sources
-        return [s for s in sources
-                if s['kind'] == 'facts' and s['scope']['subject_ref'] == case['id']
-                and s['scope']['platform'] == case['scope'].get('platform')]
+    def facts_by_case(self,cases):
+        keys={c['id']:(c['scope'].get('synthetic') is True,c['scope'].get('platform'),c['id']) for c in cases}
+        if not keys:return {}
+        facts=self.service.business.product_fact_summaries(keys.values())
+        return {case_id:facts[key] for case_id,key in keys.items()}
+
+    def facts(self, case):
+        return self.facts_by_case([case])[case['id']]
 
     def sources(self, case_id, *, _fact_sources=None):
         case = self.org.case(case_id)
         artifacts = {kind: self.org.artifact(case_id, kind) for kind in ('research', 'supply', 'economics', 'images')}
-        facts = self.facts(case, _sources=_fact_sources)
+        facts = self.facts(case) if _fact_sources is None else _fact_sources
+        identity_registry = getattr(self.service, 'product_identity', None)
+        identity_mapping = identity_registry.for_case(case_id) if identity_registry is not None else None
         source = {'case': case, 'artifacts': {k: {'id': v['id'], 'sha256': v['sha256'], 'intact': v['intact']}
                                             if v else None for k, v in artifacts.items()},
-                  'facts': [{k: s[k] for k in ('id', 'version', 'sha256')} for s in facts]}
+                  'facts': [{k: s[k] for k in ('id', 'version', 'sha256')} for s in facts],
+                  'identity_mapping': identity_mapping}
         quotes=self.supply.heads(case_id)
         if quotes:source['quote_heads']=quotes
+        supply = artifacts['supply']
+        if supply and supply['payload'].get('quote_ref'):
+            decision = self.supply.decision(case_id, supply['id'])
+            if decision and decision.get('fx_reference'):
+                from supply_quotes import selection_issues
+                source['quote_fx'] = {'reference':decision['fx_reference'],
+                                      'current':not selection_issues(self.org, case, supply)}
         return case, artifacts, facts, digest(canonical(source))
 
     @staticmethod
@@ -105,14 +118,22 @@ class ProductWorkspace:
 
     def get(self, case_id, research_task_id=None):
         case, artifacts, facts, source = self.sources(case_id)
+        identity_registry = getattr(self.service, 'product_identity', None)
+        identity_mapping = identity_registry.for_case(case_id) if identity_registry is not None else None
         board = self.org.board(case_id)
         forms = {f: self.checkpoint(case_id, f, source) for f in FORMS}
         saved = forms['cost']
-        inputs = (saved['payload'] or {}).get('input', {}) if saved['payload'] else (artifacts['economics'] or {}).get('payload', {})
+        economics = artifacts['economics']
+        committed_inputs = economics['payload'] if economics else {}
+        inputs = saved['payload'].get('input', {}) if saved['payload'] else committed_inputs
         from supply_quotes import selection_issues
         quote_stale=bool(selection_issues(self.org,case,artifacts['supply']))
-        calculation = unit_economics(inputs) if not saved['stale'] and not quote_stale and (not artifacts['economics'] or artifacts['economics']['intact']) else unit_economics({})
+        calculation = unit_economics(inputs) if not saved['stale'] and not quote_stale and (not economics or economics['intact']) else unit_economics({})
         calculation['stale'] = saved['stale'] or quote_stale
+        # The draft can preview a contribution before "保存并测算" hands it to S2.
+        cost_handoff_current = bool(economics and economics['intact']
+                                    and calculation['status'] == 'CALCULATED'
+                                    and inputs == committed_inputs)
         tasks = []
         with self.core.db() as db:
             for row in db.execute('SELECT * FROM tasks ORDER BY rowid DESC'):
@@ -123,23 +144,29 @@ class ProductWorkspace:
                     tasks.append(self.core.present(row))
                 if len(tasks) >= 100:
                     break
-        sources = [self.service.business.source(s['id']) for s in facts]
+        sources = [self.service.business.source(s['id'],s['version']) for s in facts]
         content = self.content_for_case(case)
         from research_workspace import views
         study = views(self.core, case, (artifacts['research'] or {}).get('id'), research_task_id)
-        result = {'schema': 'commerce-product-workspace-v1', 'case': case, 'name': self.label(case),
+        result = {'schema': 'commerce-product-workspace-v1', 'case': case, 'name': self.label(case,facts=facts),
+                'identity_mapping': identity_mapping,
                 'source_sha256': source, 'artifacts': artifacts, 'forms': forms,
-                'stages': board['stages'], 'calculation': calculation, 'tasks': tasks,
+                'stages': board['stages'], 'calculation': calculation,
+                'cost_handoff_current': cost_handoff_current, 'tasks': tasks,
                 'content_sources': sources, 'content_drafts': content, 'supply_quotes':self.supply.listing(case_id),
                 'read_scope': 'selected_case_only', 'facts_independently_verified': False,
                 'external_execution_allowed': False, **study}
+        if artifacts['supply']:
+            decision=self.supply.decision(case_id,artifacts['supply']['id'])
+            if decision is not None:result['supply_decision']=decision
         if hasattr(self.service,'catalog'):
             result['product_card']=self.service.catalog._identity_projection(case,self.service.catalog._catalog_context())
         result['delivery_review']=self.delivery.from_snapshot(result)
         return result
 
     def content_for_case(self,case):
-        return [self.service.business.get(d['id'])for d in self.service.business.listing(case['scope'].get('synthetic')is True)['drafts']if d['kind']=='listing'and d['scope']['subject_ref']==case['id']and d['scope']['platform']==case['scope'].get('platform')]
+        return self.service.business.drafts(case['scope'].get('synthetic') is True,kind='listing',
+                                            scope={'platform':case['scope'].get('platform'),'subject_ref':case['id']})
 
     def validate_form(self, case_id, form, payload):
         if not isinstance(payload, dict):
@@ -264,8 +291,9 @@ class ProductWorkspace:
             return result
 
     def invoke(self, name, args):
-        if name in ('commerce_workspace_delivery_get','commerce_workspace_delivery_record','commerce_workspace_delivery_export'):
-            return {'commerce_workspace_delivery_get':self.delivery.get,'commerce_workspace_delivery_record':self.delivery.record,'commerce_workspace_delivery_export':self.delivery.export}[name](**args)
+        if name.startswith('commerce_workspace_delivery_'):
+            return {'get':self.delivery.get,'record':self.delivery.record,'export':self.delivery.export,
+                    'operation_get':self.delivery.operation_get,'operation_close':self.delivery.operation_close}[name.removeprefix('commerce_workspace_delivery_')](**args)
         if name in ('commerce_workspace_quotes','commerce_workspace_quote_compare','commerce_workspace_quote_save','commerce_workspace_quote_select'):
             return {'commerce_workspace_quotes':self.supply.listing,'commerce_workspace_quote_compare':self.supply.compare,'commerce_workspace_quote_save':self.supply.save,'commerce_workspace_quote_select':self.supply.select}[name](**args)
         return {'list': self.listing, 'get': self.get, 'save': self.save, 'calculate': self.calculate, 'currency': self.currency, 'submit_content': self.submit_content}[name.removeprefix('commerce_workspace_')](**args)

@@ -1,6 +1,8 @@
 """Product workspace uses existing identities, artifacts and guarded local writes."""
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
+import json
 import sys
 import unittest
 
@@ -42,6 +44,83 @@ class ProductWorkspaceTests(unittest.TestCase):
         self.assertEqual(value['tasks'], [])
         self.assertEqual(value['read_scope'], 'selected_case_only')
         self.assertFalse(value['external_execution_allowed'])
+
+    def product_facts_document(self):
+        document = self.app.business.template('listing')['document']
+        scope = self.snapshot()['case']['scope']
+        document.update(synthetic=scope.get('synthetic') is True,
+                        scope={'platform': scope['platform'], 'store_ref': 'ozon-live', 'subject_ref': self.case_id},
+                        origin_ref='private-export:ozon-'+self.case_id)
+        return document
+
+    def test_unrelated_sources_and_drafts_do_not_change_product_or_review(self):
+        document = self.product_facts_document()
+        source = self.app.business.import_source(document, 'original-product-facts')
+        values = {row['key']: row['value'] for row in document['records']}
+        saved = self.save('content', {'source_id': source['source_id'], 'fields': values})
+        draft = self.call('submit_content', case_id=self.case_id, expected_revision=saved['revision'],
+                          expected_source_sha256=self.snapshot()['source_sha256'])
+        before = self.snapshot()
+        catalog = self.app.catalog.listing()
+        dossier = self.app.product_evidence.get(self.case_id)
+        review = self.app.product_evidence.review_save(
+            self.case_id, {'decision': 'hold', 'reason': '合成用例待补齐',
+                           'checks': {key: {'status': 'pending', 'note': '待补', 'evidence_refs': []}
+                                      for key in dossier['criteria']}},
+            dossier['dossier_sha256'], 'product-hold', '合成操作者')['review']
+
+        def decision():
+            result = self.app.product_evidence.decision_export(self.case_id, review['id'])
+            return {key: value for key, value in json.loads(result['content']).items() if key != 'generated_at'}
+
+        original = decision()
+        for i, (platform, synthetic) in enumerate((('amazon', document['synthetic']),
+                                                  (document['scope']['platform'], not document['synthetic']))):
+            unrelated = {**document, 'scope': {**document['scope'], 'platform': platform}, 'synthetic': synthetic}
+            self.app.business.import_source(unrelated, f'other-scope-product-{i}')
+        for i in range(500):
+            unrelated = {**document, 'scope': {**document['scope'], 'subject_ref': f'SYN-OTHER-PRODUCT-{i}'}}
+            newer = self.app.business.import_source(unrelated, f'unrelated-facts-{i}')
+            self.app.business.draft('listing', [newer['source_id']], {'fields': {}, 'citations': {}}, f'unrelated-draft-{i}')
+
+        after = self.snapshot()
+        self.assertEqual(after['source_sha256'], before['source_sha256'])
+        self.assertEqual(after['content_sources'], before['content_sources'])
+        self.assertEqual([item['id'] for item in after['content_drafts']], [draft['id']])
+        self.assertEqual(after['delivery_review']['package_sha256'], before['delivery_review']['package_sha256'])
+        self.assertEqual(self.app.catalog.listing(), catalog)
+        self.assertEqual(decision(), original)
+        self.assertTrue(original['review_current'])
+
+        updated = {**document, 'label': '当前商品的新事实版本'}
+        self.app.business.import_source(updated, 'current-product-facts-v2', source['source_id'], 1)
+        self.assertNotEqual(self.snapshot()['source_sha256'], before['source_sha256'])
+        self.assertEqual(decision(), {**original, 'review_current': False})
+
+    def test_workspace_payload_reads_the_source_revision_in_its_snapshot(self):
+        document = self.product_facts_document()
+        source = self.app.business.import_source(document, 'product-facts-revision-1')
+        before = self.snapshot()
+        updated = {**document, 'label': '商品事实修订', 'records': [
+            {**row, 'value': '更新后商品名'} if row['key'] == 'title' else row for row in document['records']
+        ]}
+        read = self.app.business.source
+        changed = False
+
+        def read_after_update(source_id, version=None):
+            nonlocal changed
+            if source_id == source['source_id'] and not changed:
+                changed = True
+                self.app.business.import_source(updated, 'product-facts-revision-2', source_id, 1)
+            return read(source_id, version)
+
+        with patch.object(self.app.business, 'source', side_effect=read_after_update):
+            in_flight = self.snapshot()
+        self.assertTrue(changed)
+        self.assertEqual(in_flight['source_sha256'], before['source_sha256'])
+        self.assertEqual(in_flight['content_sources'][0]['sha256'], source['sha256'])
+        self.assertEqual(in_flight['name'], before['name'])
+        self.assertNotEqual(self.snapshot()['source_sha256'], before['source_sha256'])
 
     def test_explicit_goal_and_form_recover_without_creating_tasks(self):
         saved = self.save('plan', {'goal': '核对同一商品的成本与来源', 'steps': []})

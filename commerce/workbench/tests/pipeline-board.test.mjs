@@ -11,14 +11,14 @@ const directory=(entries,complete=true)=>({targets:new Map(entries.map(id=>[id,[
 const ready=(next,unresolved=false)=>({state:'ready',target:target('x'),others:0,summary:{total:7,prepared:next?2:7,next,unresolved}});
 
 test('one card per product; fulfillment scopes of the same product are merged, not repeated',()=>{
-  const items=[product('syn0004',{case_ids:['c1','c2','c3'],primary_case_id:'c1'}),product('syn0005')];
+  const items=[product('xr0004',{case_ids:['c1','c2','c3'],primary_case_id:'c1'}),product('xr0005')];
   const board=arrangeBoard(items,directory([]),{},false);
   assert.equal(board.total,2);assert.equal(board.merged,2);
   assert.equal(board.columns.flatMap(c=>c.cards).length,2);
   assert.equal(board.columns[0].column.id,'unplanned');
 });
 test('the card sits in the stage that holds it and shows that one blocker',()=>{
-  const p=product('syn0005',{case_ids:['old','planned']});
+  const p=product('xr0005',{case_ids:['old','planned']});
   const card=placeProduct(p,directory(['planned']),{planned:ready({id:'sourcing',name:'多货源比较与实物事实',status:'needs_evidence',label:'待补依据',missing:'缺少 supply 岗位产物'})});
   assert.equal(card.column,'sourcing');assert.equal(card.caseId,'planned');
   assert.equal(card.blocker,'多货源比较与实物事实的工作产物待补齐');
@@ -29,6 +29,7 @@ test('candidates, unread stages and over-limit reads are never shown as progress
   assert.equal(placeProduct(product('a'),null,{}).column,'unread');
   assert.equal(placeProduct(product('a'),directory(['a-a']),{'a-a':{state:'failed'}}).column,'unread');
   assert.match(placeProduct(product('a'),directory(['a-a']),{}).note,/上限/);
+  assert.equal(placeProduct(product('a'),directory([],false),{}).column,'unread');
   assert.match(placeProduct(product('a'),directory([],false),{}).note,/未读全/);
 });
 test('all stages prepared is a review state, not a release',()=>{

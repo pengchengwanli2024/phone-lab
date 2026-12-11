@@ -15,14 +15,37 @@ export function Money({ value, currency }: { value: number | null | undefined; c
 export function FieldDiff(props: Parameters<Window['CommerceUI']['fieldDiff']>[0]) {
   return <div dangerouslySetInnerHTML={{ __html: window.CommerceUI.fieldDiff(props) }} />;
 }
-export function Dialog({ title, children, close, returnFocus }: { title: string; children: ReactNode; close: () => void; returnFocus?: {current: string | null} }) {
+export function Dialog({ title, children, close, returnFocus, initialFocus }: { title: string; children: ReactNode; close: () => void; returnFocus?: {current: string | null}; initialFocus?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   const pressedOutside = useRef(false);
   const outside = (event: {clientX:number;clientY:number;currentTarget:HTMLDialogElement}) => {
     const bounds=event.currentTarget.getBoundingClientRect();
     return event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom;
   };
-  useEffect(() => { const previous = document.activeElement as HTMLElement | null; ref.current?.showModal(); return () => { ref.current?.close(); restoreDialogFocus(previous,returnFocus?.current); }; }, []);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const previous = document.activeElement as HTMLElement | null;
+    let frame = 0;
+    // Chromium routes opaque iframe input in a separate compositor surface.
+    // Commit the inactive work area before exposing controls over that surface.
+    const open = () => {
+      dialog.showModal();
+      if (initialFocus) dialog.querySelector<HTMLElement>(initialFocus)?.focus();
+    };
+    if (dialog.closest('.r-app')?.querySelector('.r-work-area[inert] iframe')) {
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(open);
+      });
+    } else {
+      open();
+    }
+    return () => {
+      cancelAnimationFrame(frame);
+      if (dialog.open) dialog.close();
+      restoreDialogFocus(previous,returnFocus?.current);
+    };
+  }, []);
   return <dialog ref={ref} className="r-dialog dialog" onKeyDown={trapDialogFocus} onCancel={e => { e.preventDefault(); close(); }} onPointerDown={e=>{pressedOutside.current=e.button===0&&outside(e);}} onPointerCancel={()=>{pressedOutside.current=false;}} onPointerUp={e=>{
     const dismiss=pressedOutside.current&&outside(e);pressedOutside.current=false;if(dismiss)close();
   }} aria-label={title}><header><h2>{title}</h2><Button onClick={close} aria-label="关闭弹窗">关闭</Button></header>{children}</dialog>;
