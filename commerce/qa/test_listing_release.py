@@ -603,5 +603,24 @@ class ListingTrialHandoffTests(unittest.TestCase):
         self.assertTrue(prior['trial_handoff_required'])
         self.assertIn('trial_handoff_review',prior['missing'])
 
+    def test_ready_context_enforces_compliance_vault_after_owner_review(self):
+        from fixture_listing_submission import install, seed_compliance
+        state = install(self.app)
+        req = self.release.request(state['request_id'])
+        sku = req['data']['frozen']['payload']['fields']['sku']
+        # Seeded by install() -> context(..., ready=True) passes cleanly
+        self.app.listing_submissions.context(req, ready=True)
+        # Wipe compliance vault -> context(..., ready=True) MUST fail closed
+        with self.app.core.atomic() as db:
+            db.execute('DELETE FROM compliance_vault_certs WHERE sku=?', (sku,))
+            db.execute('DELETE FROM compliance_vault_requests')
+        with self.assertRaisesRegex(ValueError, 'listing_submission_compliance_blocked'):
+            self.app.listing_submissions.context(req, ready=True)
+        # historical_read=True skips compliance gate so post-dispatch recovery is never trapped
+        self.app.listing_submissions.context(req, ready=False, historical_read=True)
+        # Re-seed compliance -> context(..., ready=True) passes again
+        seed_compliance(self.app, sku, idempotency_prefix='reseed-release-ctx')
+        self.app.listing_submissions.context(req, ready=True)
+
 
 if __name__=='__main__':unittest.main()

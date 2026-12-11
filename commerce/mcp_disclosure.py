@@ -30,17 +30,21 @@ TOOLSET_PREFIXES = {
         'commerce_m1_trial_cockpit_get',
         'commerce_compliance_', 'commerce_platform_oauth_status',
         'commerce_north_star_scorecard_get', 'commerce_phase5_alerts_',
+        'commerce_canonical_', 'commerce_market_listing_upsert',
+        'commerce_warehouse_', 'commerce_inbound_shipment_upsert',
+        'commerce_channel_content_', 'commerce_channel_campaign_upsert',
     ),
     'sourcing': (
         'commerce_status', 'commerce_object_search', 'commerce_workspace_', 'commerce_product_evidence_',
         'commerce_ozon_selection_preflight', 'commerce_ozon_dual_economics', 'commerce_ozon_search_terms_',
         'commerce_unit_economics', 'commerce_cost_scenarios_', 'commerce_decision_check',
         'commerce_market_profiles_', 'commerce_market_compliance_', 'commerce_market_unit_economics',
-        'commerce_companion_',
+        'commerce_companion_', 'commerce_channel_content_policy_evaluate',
     ),
     'listing': (
         'commerce_status', 'commerce_object_search', 'commerce_listing_', 'commerce_owner_review_',
         'commerce_ozon_price_guard_', 'commerce_catalog_', 'commerce_compliance_',
+        'commerce_canonical_', 'commerce_market_listing_upsert',
     ),
     'finance': (
         'commerce_status', 'commerce_ozon_accrual_sync', 'commerce_settlement_', 'commerce_usage_',
@@ -48,7 +52,8 @@ TOOLSET_PREFIXES = {
         'commerce_order_import_', 'commerce_ozon_price_guard_read',
         'commerce_market_unit_economics', 'commerce_marketplace_export_preview',
         'commerce_marketplace_export_import', 'commerce_marketplace_export_history',
-        'commerce_north_star_scorecard_get',
+        'commerce_north_star_scorecard_get', 'commerce_warehouse_lots_get',
+        'commerce_channel_content_policy_evaluate',
     ),
     'system': (
         'commerce_status', 'commerce_operating_health_', 'commerce_acceptance_', 'commerce_backup_',

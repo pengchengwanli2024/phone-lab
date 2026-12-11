@@ -54,6 +54,9 @@ from compliance_vault import ComplianceVault, definitions as compliance_vault_de
 from platform_oauth import PlatformOAuthVault, definitions as platform_oauth_definitions
 from north_star_kpis import NorthStarScorecard, definitions as north_star_kpis_definitions
 from phase5_alerts import Phase5Alerts, definitions as phase5_alerts_definitions
+from canonical_catalog import CanonicalCatalog, definitions as canonical_catalog_definitions
+from warehouse_lots import WarehouseLotsLedger, definitions as warehouse_lots_definitions
+from channel_content_policy import ChannelContentPolicy, definitions as channel_content_policy_definitions
 from layered_memory import LayeredMemory, definitions as memory_definitions
 from knowledge_ranking import ranked_notes
 from research import template as collection_template, validate as collection_check, export as collection_export, digest, canonical
@@ -347,6 +350,9 @@ TOOLS.extend(compliance_vault_definitions(schema, S))
 TOOLS.extend(platform_oauth_definitions(schema, S))
 TOOLS.extend(north_star_kpis_definitions(schema, S))
 TOOLS.extend(phase5_alerts_definitions(schema, S))
+TOOLS.extend(canonical_catalog_definitions(schema, S))
+TOOLS.extend(warehouse_lots_definitions(schema, S))
+TOOLS.extend(channel_content_policy_definitions(schema, S))
 
 
 class Commerce:
@@ -461,6 +467,9 @@ class Commerce:
         self.platform_oauth=PlatformOAuthVault(self.core,self.state)
         self.north_star_kpis=NorthStarScorecard(self)
         self.phase5_alerts=Phase5Alerts.from_service(self)
+        self.canonical_catalog=CanonicalCatalog(self.core,compliance_vault=self.compliance_vault)
+        self.warehouse_lots=WarehouseLotsLedger(self.core)
+        self.channel_content_policy=ChannelContentPolicy(self.core)
 
     def _feishu_handlers(self):
         return {
@@ -584,6 +593,9 @@ class Commerce:
         if name=='commerce_platform_oauth_status':return self.platform_oauth.invoke(name,args)
         if name=='commerce_north_star_scorecard_get':return self.north_star_kpis.invoke(name,args)
         if name in ('commerce_phase5_alerts_preview','commerce_phase5_alerts_sync'):return self.phase5_alerts.invoke(name,args)
+        if name in ('commerce_canonical_catalog_get','commerce_canonical_product_upsert','commerce_market_listing_upsert'):return self.canonical_catalog.invoke(name,args)
+        if name in ('commerce_warehouse_lots_get','commerce_warehouse_lot_upsert','commerce_inbound_shipment_upsert'):return self.warehouse_lots.invoke(name,args)
+        if name in ('commerce_channel_content_policy_evaluate','commerce_channel_campaign_upsert'):return self.channel_content_policy.invoke(name,args)
         if name=='commerce_ozon_accounts_list':return self.ozon_accounts.listing()
         if name=='commerce_ozon_account_status':return self.ozon_accounts.status(**args)
         if name in ('commerce_web_search','commerce_web_read'):return self.public_web.invoke(name,args)

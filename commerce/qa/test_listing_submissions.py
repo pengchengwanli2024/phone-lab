@@ -1,10 +1,11 @@
 """Exact human-confirmed submission, durable one-shot intent and real synthetic readback."""
 import copy,json,sys,time,unittest
+from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from unittest.mock import patch
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parent)]
 import test_owner_review as owner_fixtures
-from fixture_listing_submission import metadata
+from fixture_listing_submission import metadata,seed_compliance
 from listing_submission_protocol import ATTR_PATH,WRITE_PATH
 from listing_release_reads import PRODUCT_PATH,IMPORT_PATH
 from listing_action_protocol import READ_PATH
@@ -19,6 +20,7 @@ class ListingSubmissions(unittest.TestCase):
   v=self.app.listings.get(**self.target);self.assertFalse(v['missing'],v['checks']);r=self.app.listing_releases.create(**self.target,expected_preview_sha256=v['preview_sha256'],note='Synthetic publication request',confirmed=True,idempotency_key='request');self.rid=r['id']
   self.app.listing_releases.review(self.rid,'','acknowledged','Synthetic exact application read',True,'ack')
   self.s=self.app.listing_submissions;self.writes=[];self.reads=[];self.pid=self.app.organization.case(self.cid)['scope']['product_id'];self.sku=p['fields']['sku']
+  self.certs=seed_compliance(self.app,self.sku)
   self.remote=dict(id=int(self.pid),offer_id=self.sku,name='Original synthetic title',price='90.00',currency_code='CNY',old_price='0',statuses=dict(is_created=True,is_failed=False))
   self.attrs=dict(id=int(self.pid),offer_id=self.sku,description_category_id=10,type_id=20,barcode='SYN-BAR',attributes=[dict(attribute_id=999,complex_id=0,values=[dict(dictionary_value_id=0,value='Original optional data')])],complex_attributes=[])
   self.urls=['https://example.com/original-synthetic.jpg']
@@ -276,3 +278,165 @@ class ListingSubmissions(unittest.TestCase):
   self.assertFalse(self.s.occupied_sku(self.app.live.config(),p['sku'],product_id=self.pid))
   fresh=self.prepare('after-400')
   self.assertTrue(fresh['can_submit'])
+
+ def _date_str(self,days=0):
+  return (datetime.now(timezone.utc).date()+timedelta(days=days)).isoformat()
+
+ def _upsert_cert(self,cert_type,ref,*,issued_at,expires_at=None,revoked=False,revocation_reason=None,expected_record_sha256=None,key):
+  kwargs=dict(sku=self.sku,market_id='ozon_ru',cert_type=cert_type,certificate_ref=ref,evidence_sha256='a'*64,issuer='Synthetic Compliance Authority',issued_at=issued_at,confirmed=True,idempotency_key=key,actor='Synthetic Tester')
+  if expires_at is not None:kwargs['expires_at']=expires_at
+  if revoked:
+   kwargs['revoked']=True;kwargs['revocation_reason']=revocation_reason or 'Synthetic revocation'
+  if expected_record_sha256 is not None:kwargs['expected_record_sha256']=expected_record_sha256
+  return self.app.compliance_vault.upsert(**kwargs)['item']
+
+ def test_compliance_gate_blocks_empty_expired_revoked_fbo_and_unavailable_vault(self):
+  self.s.probe(self.rid);self.wait()
+  # Empty vault -> BLOCKED on get() (zero SQLite writes) and prepare()
+  with self.app.core.atomic()as db:
+   db.execute('DELETE FROM compliance_vault_certs WHERE sku=?',(self.sku,))
+   db.execute('DELETE FROM compliance_vault_requests')
+  with self.app.core.db()as db:ver_before=db.execute('PRAGMA data_version').fetchone()[0]
+  v=self.s.get(self.rid)
+  with self.app.core.db()as db:ver_after=db.execute('PRAGMA data_version').fetchone()[0]
+  self.assertEqual(ver_before,ver_after)
+  self.assertFalse(v['ready_to_prepare'])
+  self.assertEqual(v['blocked_reason'],'listing_submission_compliance_blocked')
+  self.assertEqual(v['compliance_gate'],dict(status='BLOCKED',sku=self.sku,market_id='ozon_ru',fulfillment_mode='OGL',missing_certs=['HS_CODE','RU_LABELING'],blocking_reasons=['missing_cert:HS_CODE','missing_cert:RU_LABELING'],expiring_reasons=[],vault_available=True))
+  with self.assertRaisesRegex(ValueError,'listing_submission_compliance_blocked'):
+   self.s.prepare(self.rid,v['request_sha256'],v['before']['sha256'],'prep-empty-vault')
+
+  # Expired HS_CODE + not-yet-effective RU_LABELING -> BLOCKED with exact reasons
+  hs_exp=self._upsert_cert('HS_CODE','85044095',issued_at=self._date_str(-90),expires_at=self._date_str(-1),key='hs-exp')
+  ru_future=self._upsert_cert('RU_LABELING','RU-LBL-1',issued_at=self._date_str(15),expires_at=self._date_str(365),key='ru-future')
+  v_exp=self.s.get(self.rid)
+  self.assertFalse(v_exp['ready_to_prepare'])
+  self.assertEqual(v_exp['blocked_reason'],'listing_submission_compliance_blocked')
+  self.assertEqual(v_exp['compliance_gate']['status'],'BLOCKED')
+  self.assertIn('expired_cert:HS_CODE',v_exp['compliance_gate']['blocking_reasons'])
+  self.assertIn('not_yet_effective_cert:RU_LABELING',v_exp['compliance_gate']['blocking_reasons'])
+  with self.assertRaisesRegex(ValueError,'listing_submission_compliance_blocked'):
+   self.s.prepare(self.rid,v_exp['request_sha256'],v_exp['before']['sha256'],'prep-expired')
+
+  # Revoked RU_LABELING -> BLOCKED with revoked_cert:RU_LABELING
+  ru_rev=self._upsert_cert('RU_LABELING','RU-LBL-1',issued_at=self._date_str(-10),expires_at=self._date_str(180),revoked=True,revocation_reason='Synthetic recall',expected_record_sha256=ru_future['record_sha256'],key='ru-rev')
+  v_rev=self.s.get(self.rid)
+  self.assertEqual(v_rev['compliance_gate']['status'],'BLOCKED')
+  self.assertIn('revoked_cert:RU_LABELING',v_rev['compliance_gate']['blocking_reasons'])
+  self.assertIn('expired_cert:HS_CODE',v_rev['compliance_gate']['blocking_reasons'])
+
+  # Activate HS_CODE + RU_LABELING -> PASS for OGL
+  self._upsert_cert('HS_CODE','85044095',issued_at=self._date_str(-10),expires_at=self._date_str(180),expected_record_sha256=hs_exp['record_sha256'],key='hs-ok')
+  self._upsert_cert('RU_LABELING','RU-LBL-2',issued_at=self._date_str(-10),expires_at=self._date_str(180),expected_record_sha256=ru_rev['record_sha256'],key='ru-ok')
+  self.assertTrue(self.s.get(self.rid)['ready_to_prepare'])
+
+  # Vault missing or raising MUST fail closed (listing_submission_compliance_vault_unavailable)
+  orig_vault=self.app.compliance_vault
+  try:
+   self.app.compliance_vault=None
+   v_missing=self.s.get(self.rid)
+   self.assertFalse(v_missing['ready_to_prepare'])
+   self.assertEqual(v_missing['blocked_reason'],'listing_submission_compliance_vault_unavailable')
+   self.assertEqual(v_missing['compliance_gate']['status'],'UNAVAILABLE')
+   self.assertFalse(v_missing['compliance_gate']['vault_available'])
+   with self.assertRaisesRegex(ValueError,'listing_submission_compliance_vault_unavailable'):
+    self.s.prepare(self.rid,v_missing['request_sha256'],v_missing['before']['sha256'],'prep-no-vault')
+  finally:
+   self.app.compliance_vault=orig_vault
+
+  with patch.object(self.app.compliance_vault,'evaluate_gate',side_effect=RuntimeError('vault_db_locked')):
+   v_err=self.s.get(self.rid)
+   self.assertFalse(v_err['ready_to_prepare'])
+   self.assertEqual(v_err['blocked_reason'],'listing_submission_compliance_vault_unavailable')
+   self.assertFalse(v_err['compliance_gate']['vault_available'])
+   with self.assertRaisesRegex(ValueError,'listing_submission_compliance_vault_unavailable'):
+    self.s.prepare(self.rid,v_err['request_sha256'],v_err['before']['sha256'],'prep-err-vault')
+
+  # FBO fulfillment requires EAC + CHESTNY_ZNAK in addition to HS_CODE + RU_LABELING
+  fbo_req=copy.deepcopy(self.app.listing_releases.request(self.rid))
+  fbo_req['data']['frozen']['payload']['fulfillment']='Ozon FBO'
+  fbo_gate=self.s.compliance_gate(fbo_req)
+  self.assertEqual(fbo_gate['status'],'BLOCKED')
+  self.assertEqual(fbo_gate['fulfillment_mode'],'FBO')
+  self.assertIn('EAC',fbo_gate['missing_certs'])
+  self.assertIn('CHESTNY_ZNAK',fbo_gate['missing_certs'])
+  self.assertEqual(self.writes,[])
+
+ def test_compliance_expiring_soon_warns_without_blocking_submission(self):
+  self._upsert_cert('RU_LABELING','RU-LBL-SOON',issued_at=self._date_str(-10),expires_at=self._date_str(10),expected_record_sha256=self.certs['RU_LABELING']['record_sha256'],key='ru-soon')
+  p=self.prepare('prep-expiring-soon')
+  v=self.s.get(self.rid,p['id'])
+  self.assertTrue(v['ready_to_prepare'])
+  self.assertIsNone(v['blocked_reason'])
+  self.assertTrue(v['plan']['can_submit'])
+  self.assertEqual(v['compliance_gate']['status'],'PASS')
+  self.assertTrue(v['compliance_gate']['vault_available'])
+  self.assertEqual(v['compliance_gate']['expiring_reasons'],['expiring_within_30d:RU_LABELING:10d'])
+  self.submit(p,key='submit-expiring-soon');self.wait()
+  self.assertEqual(len(self.writes),1)
+  self.assertEqual(self.s.get(self.rid,p['id'])['plan']['state']['status'],'accepted')
+
+ def test_midflight_cert_revocation_blocks_submit_and_dispatch_before_writer(self):
+  # Part A: Revoked after prepare() blocks submit() immediately with zero wire traffic
+  p=self.prepare('prep-before-revoke')
+  self.assertTrue(p['can_submit'])
+  hs_rev=self._upsert_cert('HS_CODE','85044095',issued_at=self._date_str(-10),expires_at=self._date_str(180),revoked=True,revocation_reason='Midflight audit hold',expected_record_sha256=self.certs['HS_CODE']['record_sha256'],key='hs-mid-revoke')
+  v_blk=self.s.get(self.rid,p['id'])
+  self.assertFalse(v_blk['ready_to_prepare'])
+  self.assertFalse(v_blk['plan']['can_submit'])
+  self.assertEqual(v_blk['blocked_reason'],'listing_submission_compliance_blocked')
+  self.assertIn('revoked_cert:HS_CODE',v_blk['compliance_gate']['blocking_reasons'])
+  with self.assertRaisesRegex(ValueError,'listing_submission_compliance_blocked'):
+   self.submit(p,key='submit-after-revoke')
+  self.assertEqual(self.writes,[])
+
+  # Part B: TOCTOU race — revoked AFTER submit() starts worker, inside dispatch() before self.writer
+  hs_ok=self._upsert_cert('HS_CODE','85044095',issued_at=self._date_str(-10),expires_at=self._date_str(180),expected_record_sha256=hs_rev['record_sha256'],key='hs-reactivate')
+  p2=self.prepare('prep-toctou')
+  orig_reader=self.s.reader;revoked_in_flight=[]
+  def revoking_reader(path,body,*args):
+   if path==PRODUCT_PATH and not revoked_in_flight:
+    revoked_in_flight.append(True)
+    self._upsert_cert('HS_CODE','85044095',issued_at=self._date_str(-10),expires_at=self._date_str(180),revoked=True,revocation_reason='TOCTOU revoke during dispatch',expected_record_sha256=hs_ok['record_sha256'],key='hs-toctou-revoke')
+   return orig_reader(path,body,*args)
+  self.s.reader=revoking_reader
+  self.submit(p2,key='submit-toctou');self.wait()
+  self.assertEqual(revoked_in_flight,[True])
+  self.assertEqual(self.writes,[])
+  v2=self.s.get(self.rid,p2['id'])
+  self.assertEqual(v2['plan']['state']['status'],'failed_before_dispatch')
+  self.assertFalse(v2['plan']['state']['dispatch_started'])
+  self.assertEqual(v2['plan']['state']['error'],'listing_submission_compliance_blocked')
+  with self.app.core.db()as db:
+   write_rows=db.execute('SELECT COUNT(*) FROM live_http WHERE endpoint=?',(WRITE_PATH,)).fetchone()[0]
+  self.assertEqual(write_rows,0)
+
+ def test_unknown_recovery_succeeds_even_when_cert_revoked_after_dispatch(self):
+  p=self.prepare('prep-unknown-recovery');original=self.s.writer
+  def applied_then_unknown(body,*args):
+   original(body,*args);item=body['items'][0]
+   self.attrs.update(attributes=copy.deepcopy(item['attributes']),**{k:item[k]for k in ('depth','width','height','weight','dimension_unit','weight_unit')})
+   raise ValueError('ozon_write_outcome_unknown')
+  self.s.writer=applied_then_unknown
+  self.submit(p,key='submit-unknown-rec');self.wait()
+  self.assertEqual(self.s.get(self.rid,p['id'])['plan']['state']['status'],'unknown')
+
+  # Revoke BOTH certs after dispatch — new prepare() must stay BLOCKED, while unknown recovery MUST succeed!
+  self._upsert_cert('HS_CODE','85044095',issued_at=self._date_str(-10),expires_at=self._date_str(180),revoked=True,revocation_reason='Post-dispatch revoke',expected_record_sha256=self.certs['HS_CODE']['record_sha256'],key='hs-post-rev')
+  self._upsert_cert('RU_LABELING','RU-LBL-SYN-001',issued_at=self._date_str(-10),expires_at=self._date_str(180),revoked=True,revocation_reason='Post-dispatch revoke',expected_record_sha256=self.certs['RU_LABELING']['record_sha256'],key='ru-post-rev')
+  blocked_view=self.s.get(self.rid,p['id'])
+  self.assertFalse(blocked_view['ready_to_prepare'])
+  self.assertEqual(blocked_view['compliance_gate']['status'],'BLOCKED')
+
+  r=self.app.listing_releases.get(**self.target)['request']
+  self.app.listing_releases.bind(self.rid,r['event_sha256'],'999','Synthetic matched task',True,'rec-bind')
+  r=self.app.listing_releases.get(**self.target)['request']
+  self.app.listing_releases.refresh(self.rid,r['event_sha256'],'rec-refresh');self.app.listing_releases.thread.join(5)
+  self.s.probe(self.rid);self.wait()
+  v=self.s.get(self.rid,p['id'])
+  self.assertTrue(v['resolution_evidence_ready'],v)
+  finished=self.s.finish(p['id'],v['plan']['event_sha256'],'rec-finish',v['before']['sha256'],v['release_event_sha256'],'Synthetic owner','synthetic:platform-review','Verified despite post-dispatch cert revocation',True)
+  self.assertEqual(finished['plan']['state']['status'],'owner_confirmed')
+  exported=self.s.resolution_export(p['id'],finished['plan']['event_sha256'])
+  self.assertEqual(json.loads(exported['content'])['owner_declaration']['status'],'owner_confirmed')
+  self.assertEqual(len(self.writes),1)

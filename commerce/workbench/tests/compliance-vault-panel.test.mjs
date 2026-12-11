@@ -228,3 +228,76 @@ test('platforms-page mounts ComplianceVaultPanel as a secondary sub-view preserv
   assert.ok(platformsSrc.includes('合规证照金库'));
   assert.ok(platformsSrc.includes('<ComplianceVaultPanel'));
 });
+
+test('listing-submission surfaces compliance_gate block/warning banners, preserves coexisting non-compliance blocked_reason, and links to vault', async () => {
+  const lsSrc = await readFile(new URL('../src/listing-submission.tsx', import.meta.url), 'utf8');
+  assert.ok(lsSrc.includes('listing_submission_compliance_blocked'));
+  assert.ok(lsSrc.includes('listing_submission_compliance_vault_unavailable'));
+  assert.ok(lsSrc.includes('compliance_gate'));
+  assert.ok(lsSrc.includes('前往合规证照金库'));
+  assert.ok(lsSrc.includes('expiring_reasons'));
+  assert.ok(lsSrc.includes('showNonComplianceBlocked&&<p>{failure(new Error(data!.blocked_reason!))}</p>'));
+  assert.ok(lsSrc.includes('failure(new Error(fallbackCode))'));
+
+  const stripped = lsSrc.split('\n').filter(line => !line.startsWith('import ')).join('\n');
+  const { code } = await transform(stripped, { loader: 'tsx', format: 'cjs', target: 'es2022' });
+  const mod = { exports: {} };
+  const ctx = vm.createContext({
+    exports: mod.exports,
+    module: mod,
+    React: { createElement() { return null; }, Fragment: Symbol('Fragment') },
+    useEffect() {},
+    useRef: v => ({ current: v }),
+    useState: init => [typeof init === 'function' ? init() : init, () => {}],
+    api: async () => ({}),
+    errorText: e => String(e ?? ''),
+    newKey: () => 'idem-test',
+    Badge() { return null; },
+    Button() { return null; },
+    ErrorNotice() { return null; },
+    downloadListingDocument() {},
+  });
+  vm.runInContext(code, ctx);
+  const { describeComplianceGateBanner } = mod.exports;
+
+  // Non-compliance blocked_reason (e.g. owner review / busy) coexisting with compliance_gate BLOCKED
+  // must stay visible and must never leak into the compliance banner fallback.
+  const coexisting = describeComplianceGateBanner(
+    { status: 'BLOCKED', missing_certs: ['RU_LABELING'], blocking_reasons: [] },
+    'listing_submission_owner_review_required',
+  );
+  assert.equal(coexisting.cgReason, false);
+  assert.equal(coexisting.cgBlocked, true);
+  assert.equal(coexisting.showNonComplianceBlocked, true);
+  assert.equal(coexisting.unavailable, false);
+  assert.equal(coexisting.fallbackCode, 'listing_submission_compliance_blocked');
+
+  // Vault unavailable coexisting with non-compliance busy worker preserves both and uses unavailable fallback.
+  const unavailableCoexisting = describeComplianceGateBanner(
+    { status: 'UNAVAILABLE', blocking_reasons: [] },
+    'listing_submission_busy',
+  );
+  assert.equal(unavailableCoexisting.cgBlocked, true);
+  assert.equal(unavailableCoexisting.showNonComplianceBlocked, true);
+  assert.equal(unavailableCoexisting.unavailable, true);
+  assert.equal(unavailableCoexisting.fallbackCode, 'listing_submission_compliance_vault_unavailable');
+
+  // Compliance-only blocked_reason is not duplicated outside the compliance banner.
+  const complianceOnly = describeComplianceGateBanner(
+    { status: 'BLOCKED', missing_certs: ['RU_LABELING'], blocking_reasons: ['revoked_cert:RU_LABELING'] },
+    'listing_submission_compliance_blocked',
+  );
+  assert.equal(complianceOnly.cgReason, true);
+  assert.equal(complianceOnly.cgBlocked, true);
+  assert.equal(complianceOnly.showNonComplianceBlocked, false);
+  assert.equal(complianceOnly.fallbackCode, 'listing_submission_compliance_blocked');
+
+  // PASS with expiring_reasons shows warning without suppressing non-compliance blocked_reason.
+  const expiring = describeComplianceGateBanner(
+    { status: 'PASS', expiring_reasons: ['expiring_within_30_days:RU_LABELING'] },
+    'listing_submission_checks_incomplete',
+  );
+  assert.equal(expiring.cgBlocked, false);
+  assert.equal(expiring.cgExpiring, true);
+  assert.equal(expiring.showNonComplianceBlocked, true);
+});

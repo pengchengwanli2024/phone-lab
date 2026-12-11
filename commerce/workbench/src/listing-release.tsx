@@ -53,7 +53,7 @@ function TrialBasis({handoff}:{handoff:TrialHandoff}){
     {!!handoff.issues.length&&<ul>{handoff.issues.map(issue=><li key={issue}>{trialIssues[issue]||issue}</li>)}</ul>}</>;
 }
 
-export function ListingReleasePanel({target,previewSha,active,dirty,busy,saved}:{target:ListingTarget;previewSha:string;active:boolean;dirty:boolean;busy:boolean;saved:boolean}){
+export function ListingReleasePanel({target,previewSha,active,dirty,busy,saved,onPlatform}:{target:ListingTarget;previewSha:string;active:boolean;dirty:boolean;busy:boolean;saved:boolean;onPlatform?:()=>void}){
   const [data,setData]=useState<ReleaseView|null>(null),[selected,setSelected]=useState(''),[form,setForm]=useState<Form>(blank),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [downloading,setDownloading]=useState(false),downloadInFlight=useRef(false);
   const [loading,setLoading]=useState(false),[working,setWorking]=useState(false),[confirmCreate,setConfirmCreate]=useState(false),[confirmReview,setConfirmReview]=useState(false),[confirmBind,setConfirmBind]=useState(false);
@@ -127,7 +127,7 @@ export function ListingReleasePanel({target,previewSha,active,dirty,busy,saved}:
   return <div className="r-listing-observation" id="listing-release" tabIndex={-1}><Panel title="发布申请与外部回执" action={<Button disabled={working||loading} onClick={()=>{setError('');void load();}}>刷新申请记录</Button>}>
     <ErrorNotice>{error}</ErrorNotice>{notice&&<p role="status">{notice}</p>}
     {request&&<ListingProductReview requestId={request.id} requestSha={request.sha256} product={request.frozen.payload} active={active} supported={!!data?.image_preview_supported} revision={request.frozen.revision} current={request.current}/>}
-    {request&&!request.synthetic&&data?.submission_supported&&<ListingSubmission key={request.id} requestId={request.id} requestSha={request.sha256} eventSha={request.event_sha256} active={active} dirty={dirty} busy={busy||working||loading} onChanged={()=>void load()}/>}
+    {request&&!request.synthetic&&data?.submission_supported&&<ListingSubmission key={request.id} requestId={request.id} requestSha={request.sha256} eventSha={request.event_sha256} active={active} dirty={dirty} busy={busy||working||loading} onChanged={()=>void load()} onPlatform={onPlatform}/>}
     <div className="r-observation-grid"><section aria-label="本地发布申请">
       <details open={!request}><summary>{request?'建立新版本申请':'建立本地发布申请'}</summary><label className="ui-field">申请说明<textarea rows={3} value={form.createNote} maxLength={2000} onChange={e=>edit('createNote',e.target.value)}/></label>
       {data?.trial_handoff&&<section aria-label="可附试销决定">

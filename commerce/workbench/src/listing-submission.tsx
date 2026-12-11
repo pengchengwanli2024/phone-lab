@@ -3,7 +3,17 @@ import {api,errorText,newKey} from './api';
 import {Badge,Button,ErrorNotice} from './ui';
 import {downloadListingDocument} from './listing-release-history';
 interface SubmitPlan {id:string;sha256:string;event_sha256:string;sku:string;body_sha256:string;body:{items:{name:string;price:string;currency_code:string;images:string[];attributes:unknown[];depth:number;width:number;height:number;weight:number;vat:string}[]};before:{kind:string;name?:string;price?:string;currency_code?:string;images:string[];attributes:unknown[]};state:{status:string;dispatch_started:boolean;operator:string;error:string|null;task_id:string|null;completion_evidence?:{platform_probe:{observed_at:string}}};can_submit:boolean;fresh:boolean}
-interface View {release_event_sha256:string;import_readback_confirmed:boolean;resolution_evidence_ready?:boolean;request_sha256:string;current:boolean;issues:string[];blocked_reason:string|null;ready_to_prepare:boolean;before:{sha256:string;fresh:boolean;observed_at:string;before:{kind:string;name?:string;price?:string;currency_code?:string;images:string[];attributes:unknown[]}}|null;plan:SubmitPlan|null;history:{id:string}[];worker:{status:string}|null}
+export interface ComplianceGateView {status:string;sku?:string;market_id?:string;fulfillment_mode?:string;missing_certs?:string[];blocking_reasons?:string[];expiring_reasons?:string[];vault_available?:boolean}
+export function describeComplianceGateBanner(cg:ComplianceGateView|null|undefined,blockedReason:string|null|undefined){
+ const cgReason=blockedReason==='listing_submission_compliance_blocked'||blockedReason==='listing_submission_compliance_vault_unavailable';
+ const cgBlocked=Boolean(cg&&(cg.status==='BLOCKED'||cg.status==='UNAVAILABLE'))||cgReason;
+ const cgExpiring=!cgBlocked&&cg?.status==='PASS'&&(cg.expiring_reasons?.length||0)>0;
+ const showNonComplianceBlocked=Boolean(blockedReason&&!cgReason);
+ const unavailable=cg?.status==='UNAVAILABLE'||blockedReason==='listing_submission_compliance_vault_unavailable';
+ const fallbackCode=cgReason?blockedReason!:(cg?.status==='UNAVAILABLE'?'listing_submission_compliance_vault_unavailable':'listing_submission_compliance_blocked');
+ return {cgReason,cgBlocked,cgExpiring,showNonComplianceBlocked,unavailable,fallbackCode};
+}
+interface View {release_event_sha256:string;import_readback_confirmed:boolean;resolution_evidence_ready?:boolean;request_sha256:string;current:boolean;issues:string[];blocked_reason:string|null;ready_to_prepare:boolean;compliance_gate?:ComplianceGateView|null;before:{sha256:string;fresh:boolean;observed_at:string;before:{kind:string;name?:string;price?:string;currency_code?:string;images:string[];attributes:unknown[]}}|null;plan:SubmitPlan|null;history:{id:string}[];worker:{status:string}|null}
 const labels:Record<string,string>={publication:'包装、税率与描述映射',depth:'包装深度',width:'包装宽度',height:'包装高度',weight:'含包装重量',dimension_unit:'毫米单位',weight_unit:'克单位',vat:'适用税率',source_ref:'包装规格依据',vat_source_ref:'税率依据',description_attribute:'描述属性映射与内容',type_attribute:'当前类型属性 8229',images:'1–10 张有效图片',name:'商品标题'};
 const states:Record<string,string>={draft:'待明确执行确认',checking:'正在复核平台前值',submitting:'已开始单次提交',accepted:'平台返回任务，等待回读',unknown:'提交结果未知，禁止重发',failed_before_dispatch:'提交前已停止',failed_rejected:'平台拒绝本次提交（可核对参数后重制方案）',interrupted_before_dispatch:'提交前中断，未自动恢复',cancelled:'本地计划已撤销',imported_needs_review:'导入任务已完成，审核与可售待核对',import_rejected:'平台拒绝导入',owner_confirmed:'负责人核对完成（本人声明）'};
 const failure=(e:unknown)=>{
@@ -13,9 +23,11 @@ const failure=(e:unknown)=>{
  if(code==='listing_submission_integrity'||code==='listing_release_integrity_failed')return '原核对依据完整性校验失败。';
  if(code==='listing_submission_trial_handoff_attachment_required')return '请建立附有当前试销决定的新申请。';
  if(code==='listing_submission_candidate_offer_in_use')return '该 SKU 已对应店铺商品。请改用未占用的 SKU，或核对身份后在对应商品工作项继续。';
+ if(code==='listing_submission_compliance_blocked')return '合规证照门禁未通过（缺证、过期或已撤销），已阻断准备与提交；请先前往合规证照金库补齐。';
+ if(code==='listing_submission_compliance_vault_unavailable')return '合规证照金库暂不可用，已按安全策略失败关闭，禁止继续提交。';
  return ({listing_release_request_outdated:'此申请已是旧版本。请核对并保存当前店铺方案，再建立对应申请；旧申请不会被提交。',listing_release_withdrawn:'本地申请已撤回，保留历史，不能继续提交。',listing_release_connection_changed:'原店铺连接已变化，请核对账号与申请范围；旧计划不能执行。',listing_submission_application_review_required:'请先在本申请中记录已阅准确版本。',listing_submission_checks_incomplete:'发布前检查仍有缺项，请回到当前店铺方案补齐。',listing_submission_owner_review_required:'当前版本尚无有效的经营负责人签收。',listing_release_trial_handoff_changed:'所附试销决定已有变化，请核对当前决定和申请。',listing_submission_trial_handoff_review_required:'所附试销决定或价格、数量仍待复核。',listing_submission_request_changed:'申请版本已变化，请重新读取。',listing_submission_before_changed:'平台资料已有变化，原计划未提交；请重新读取平台前值并准备新计划。',listing_submission_read_before_prepare:'先只读核对当前 SKU 的平台资料。',listing_submission_complex_not_supported:'当前商品含复合属性，暂不能用此简单整卡适配；未提交。',listing_submission_special_media_not_supported:'当前商品含特殊图片或附件，暂不能用此整卡适配；未提交。',listing_submission_category_change_not_supported:'现有商品的类目或类型发生变化，请先在平台核对；未提交。',listing_submission_busy:'已有整卡读取或提交正在执行。',listing_submission_inputs_incomplete:'包装、税率、类型或描述映射仍未补齐。',listing_submission_reference_present:'此申请已有平台任务，请核对原任务，不能再次提交。',listing_submission_conflict:'计划已有新记录，请刷新核对。输入已保留。',listing_submission_not_ready:'当前计划不能提交。请读取当前状态，核对资料、前值和未确认动作。',listing_submission_reference_locked:'本系统提交的原任务引用不可替换，请回读原任务。'}as Record<string,string>)[code]||errorText(e);
 };
-export function ListingSubmission({requestId,requestSha,eventSha,active,dirty,busy,onChanged}:{requestId:string;requestSha:string;eventSha:string;active:boolean;dirty:boolean;busy:boolean;onChanged:()=>void}){
+export function ListingSubmission({requestId,requestSha,eventSha,active,dirty,busy,onChanged,onPlatform}:{requestId:string;requestSha:string;eventSha:string;active:boolean;dirty:boolean;busy:boolean;onChanged:()=>void;onPlatform?:()=>void}){
  const [data,setData]=useState<View|null>(null),[selected,setSelected]=useState(''),[working,setWorking]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[operator,setOperator]=useState(''),[confirmed,setConfirmed]=useState(false),[uncertain,setUncertain]=useState(false),[resolutionSource,setResolutionSource]=useState(''),[resolutionNote,setResolutionNote]=useState(''),[resolutionConfirmed,setResolutionConfirmed]=useState(false);
  const epoch=useRef(0),writing=useRef(false);
  const [downloading,setDownloading]=useState(false),downloadPending=useRef(false);
@@ -31,6 +43,8 @@ export function ListingSubmission({requestId,requestSha,eventSha,active,dirty,bu
   finally{writing.current=false;setWorking(false);}
  }
  const plan=data?.plan,locked=working||busy||dirty||data?.worker?.status==='running';
+ const cg=data?.compliance_gate||null;
+ const {cgBlocked,cgExpiring,showNonComplianceBlocked,unavailable,fallbackCode}=describeComplianceGateBanner(cg,data?.blocked_reason);
  const resolutionReady=data?.resolution_evidence_ready??Boolean(data?.import_readback_confirmed&&data?.before?.fresh);
  async function downloadResolution(){
   if(!plan?.state.completion_evidence||downloadPending.current)return;
@@ -51,7 +65,9 @@ export function ListingSubmission({requestId,requestSha,eventSha,active,dirty,bu
  }
  return <section className="r-submission" aria-label="单商品整卡提交"><header className="r-page-heading"><h3>单商品整卡导入 / 更新</h3><Button disabled={working} onClick={()=>void load()}>读取整卡提交状态</Button></header>
   <p className="r-footnote">此操作会修改 Ozon 商品资料、价格和标准图片。库存、发货、广告和消息分别处理；平台受理不等于审核通过或可售。</p><ErrorNotice>{error}</ErrorNotice>{notice&&<p role="status">{notice}</p>}
-  {data?.issues.length?<p>待补齐：{data.issues.map(k=>labels[k]||k).join('、')}。</p>:null}{data?.blocked_reason&&<p>{failure(new Error(data.blocked_reason))}</p>}
+  {data?.issues.length?<p>待补齐：{data.issues.map(k=>labels[k]||k).join('、')}。</p>:null}{showNonComplianceBlocked&&<p>{failure(new Error(data!.blocked_reason!))}</p>}
+  {cgBlocked&&<div className="alert error" role="alert" aria-label="合规准入门禁阻断"><strong>{unavailable?'合规证照金库暂不可用（失败关闭）：':'合规证照门禁阻断：'}</strong>{cg?.missing_certs?.length?`缺失证照 ${cg.missing_certs.join('、')}；`:''}{cg?.blocking_reasons?.length?cg.blocking_reasons.join('；'):failure(new Error(fallbackCode))}{onPlatform&&<div className="r-actions"><Button onClick={onPlatform}>前往合规证照金库</Button></div>}</div>}
+  {cgExpiring&&<div className="alert" role="status" aria-label="合规证照临期提醒"><strong>合规证照即将到期提醒（不阻断当前提交）：</strong>{cg!.expiring_reasons!.join('；')}{onPlatform&&<div className="r-actions"><Button onClick={onPlatform}>前往合规证照金库</Button></div>}</div>}
   <div className="r-actions"><Button disabled={!!locked||(!data?.current&&!data?.plan?.state.dispatch_started)} onClick={()=>void act('probe')}>只读核对发布前平台资料</Button><Button disabled={!!locked||!data?.ready_to_prepare||uncertain} onClick={()=>void act('prepare')}>固定准确整卡请求</Button></div>
   {data?.before&&<p className="r-footnote">{data.before.before.kind==='existing'?'检测到现有商品，将更新该商品':'该 SKU 当前未返回商品，导入会创建商品'} · {data.before.fresh?'本次平台前值有效':'平台前值已过期'} · {new Date(data.before.observed_at).toLocaleString()}</p>}
   {data&&data.history.length>1&&<label className="ui-field">已准备的整卡计划<select value={plan?.id||''} disabled={!!locked} onChange={e=>{setSelected(e.target.value);setConfirmed(false);}}>{data.history.map(p=><option value={p.id} key={p.id}>{p.id.slice(0,12)}</option>)}</select></label>}

@@ -14,6 +14,19 @@ UNRESOLVED = ('checking','submitting','unknown','accepted')
 DETERMINISTIC_REJECTIONS = frozenset({'ozon_write_rejected','ozon_auth_or_permission','ozon_rate_limited'})
 RESOLUTION_EXPORT = 'commerce_listing_submission_resolution_export'
 READ_ONLY = frozenset({RESOLUTION_EXPORT})
+_OZON_MODES = ('FBO', 'FBP', 'rFBS', 'OGL')
+_OZON_MODE_PATTERNS = tuple(
+    (mode, re.compile(rf'(?<![A-Za-z0-9]){re.escape(mode)}(?![A-Za-z0-9])', re.I))
+    for mode in _OZON_MODES
+)
+
+
+def _resolve_fulfillment_mode(payload):
+    text = str((payload or {}).get('fulfillment') or '')
+    for mode, pattern in _OZON_MODE_PATTERNS:
+        if pattern.search(text):
+            return mode
+    return 'OGL'
 
 def definitions(schema,string):
     event={'plan_id':string,'expected_event_sha256':{'type':'string'},'idempotency_key':string}
@@ -43,6 +56,39 @@ class ListingSubmissions:
         return row['data']['records']if row and row['fresh']else[]
     def check_payload(self,target,payload,synthetic):
         return publication_issues(payload,self.metadata(target,payload,synthetic))
+    def compliance_gate(self,r):
+        payload=((r.get('data')or{}).get('frozen')or{}).get('payload')or{}
+        sku=str((payload.get('fields')or{}).get('sku')or'').strip()
+        mode=_resolve_fulfillment_mode(payload)
+        market_id='ozon_ru'
+        vault=getattr(self.service,'compliance_vault',None)
+        eval_fn=getattr(vault,'evaluate_gate',None)if vault is not None else None
+        if not callable(eval_fn):
+            return dict(status='UNAVAILABLE',sku=sku,market_id=market_id,fulfillment_mode=mode,missing_certs=[],blocking_reasons=['listing_submission_compliance_vault_unavailable'],expiring_reasons=[],vault_available=False)
+        if not sku:
+            return dict(status='BLOCKED',sku='',market_id=market_id,fulfillment_mode=mode,missing_certs=[],blocking_reasons=['missing_sku'],expiring_reasons=[],vault_available=True)
+        try:
+            gate=eval_fn(sku,market_id,fulfillment_mode=mode)
+        except Exception:
+            return dict(status='UNAVAILABLE',sku=sku,market_id=market_id,fulfillment_mode=mode,missing_certs=[],blocking_reasons=['listing_submission_compliance_vault_unavailable'],expiring_reasons=[],vault_available=False)
+        if not isinstance(gate,dict)or gate.get('status')not in ('PASS','BLOCKED'):
+            return dict(status='UNAVAILABLE',sku=sku,market_id=market_id,fulfillment_mode=mode,missing_certs=[],blocking_reasons=['listing_submission_compliance_vault_unavailable'],expiring_reasons=[],vault_available=False)
+        status=str(gate['status'])
+        missing=[str(c)for c in (gate.get('missing_certs')or[])]
+        reasons=[str(x)for x in (gate.get('blocking_reasons')or[])]
+        expiring=[str(x)for x in (gate.get('expiring_reasons')or[])]
+        if not expiring and isinstance(gate.get('expiring_soon'),list):
+            for entry in gate['expiring_soon']:
+                if isinstance(entry,dict)and entry.get('cert_type'):
+                    days=entry.get('days_remaining');ctype=str(entry['cert_type'])
+                    expiring.append(f'expiring_soon:{ctype}' if days is None else f'expiring_within_30d:{ctype}:{days}d')
+        if status=='PASS'and(gate.get('preflight_status')=='STOP'or missing):
+            status='BLOCKED'
+            for code in missing:
+                tag=f'missing_cert:{code}'
+                if tag not in reasons:reasons.append(tag)
+            if not reasons:reasons.append('compliance_preflight_stopped')
+        return dict(status=status,sku=str(gate.get('sku')or sku),market_id=str(gate.get('market_id')or market_id),fulfillment_mode=str(gate.get('fulfillment_mode')or mode),missing_certs=missing,blocking_reasons=reasons,expiring_reasons=expiring,vault_available=True)
     def context(self,r,ready=False,historical_read=False):
         c=self.releases.read_credentials(r)if historical_read else self.releases.credentials(r);plan=self.service.listings.get(**r['data']['target']);case=self.org.case(r['data']['target']['case_id'])
         if not historical_read and plan['preview_sha256']!=r['data']['preview_sha256']:raise ValueError('listing_release_request_outdated')
@@ -65,6 +111,10 @@ class ListingSubmissions:
             if plan['missing']:raise ValueError('listing_submission_checks_incomplete')
             owner=self.service.owner_reviews.get(**r['data']['target'])
             if not owner['current']or not all(v['ready']for v in owner['automatic_checks']):raise ValueError('listing_submission_owner_review_required')
+            if not historical_read:
+                gate=self.compliance_gate(r)
+                if not gate['vault_available']:raise ValueError('listing_submission_compliance_vault_unavailable')
+                if gate['status']!='PASS':raise ValueError('listing_submission_compliance_blocked')
         return c,plan,case
     @staticmethod
     def safe(exc):
@@ -174,6 +224,7 @@ class ListingSubmissions:
         return any(ident!=exclude_image_action and self.service.listing_actions.state(self.service.listing_actions.action(ident))['status']in ('checking','submitting','awaiting_readback','unknown','verifying')for(ident,)in rows)
     def get(self,request_id,plan_id=None):
         r=self.releases.request(request_id);plan=self.service.listings.get(**r['data']['target']);issues=self.check_payload(r['data']['target'],r['data']['frozen']['payload'],r['data']['synthetic'])
+        compliance=self.compliance_gate(r)
         try:self.context(r,True);ready=True;blocked=None
         except ValueError as exc:ready=False;blocked=self.safe(exc)
         snap=self.snapshot(r);worker=self.current if self.current and self.current['request_id']==request_id else None
@@ -198,7 +249,7 @@ class ListingSubmissions:
         release_head=self.releases.head(r);release_state=self.releases.state(release_head);obs=release_state['observation']
         readback_ready=bool(obs and obs['import_confirmed']and release_state['read']['status']=='succeeded'and 0<=(datetime.now(timezone.utc)-datetime.fromisoformat(obs['observed_at'])).total_seconds()<=1800)
         resolution_ready=readback_ready and self.probe_after_readback(snap,obs,self.live.config())
-        return dict(release_event_sha256=release_head['sha256']if release_head else'',import_readback_confirmed=readback_ready,resolution_evidence_ready=resolution_ready,request_id=request_id,request_sha256=r['sha256'],current=plan['preview_sha256']==r['data']['preview_sha256'],issues=issues,blocked_reason=blocked,ready_to_prepare=ready,before=dict(sha256=snap['sha256'],observed_at=snap['observed_at'],fresh=snap['fresh'],**snap['data'])if snap else None,plan=item,history=[dict(id=ident)for ident in history],worker=worker,external_execution_allowed=False,scope='single_item_product_import_no_stock_write',independent_certification=False)
+        return dict(release_event_sha256=release_head['sha256']if release_head else'',import_readback_confirmed=readback_ready,resolution_evidence_ready=resolution_ready,request_id=request_id,request_sha256=r['sha256'],current=plan['preview_sha256']==r['data']['preview_sha256'],issues=issues,blocked_reason=blocked,ready_to_prepare=ready,compliance_gate=compliance,before=dict(sha256=snap['sha256'],observed_at=snap['observed_at'],fresh=snap['fresh'],**snap['data'])if snap else None,plan=item,history=[dict(id=ident)for ident in history],worker=worker,external_execution_allowed=False,scope='single_item_product_import_no_stock_write',independent_certification=False)
     def prepare(self,request_id,expected_request_sha256,expected_before_sha256,idempotency_key):
         key='prepare:'+self.releases.key('submit-plan',idempotency_key);r=self.releases.request(request_id)
         with self.live.config_lock,self.core.atomic()as db:

@@ -1,9 +1,40 @@
 """Offline category evidence for the single-item publication contract."""
 import uuid
-from datetime import datetime,timezone
+from datetime import datetime,timedelta,timezone
 from research import canonical,digest
 from ozon_listing_schema import project
 from test_listing_schema import TREE,ATTR,VALUES
+
+SYNTH_COMPLIANCE_SHA = 'a' * 64
+
+
+def seed_compliance(app, sku, *, market_id='ozon_ru', expires_days=180, idempotency_prefix='synthetic-compliance'):
+    today = datetime.now(timezone.utc).date()
+    issued_at = (today - timedelta(days=10)).isoformat()
+    expires_at = (today + timedelta(days=expires_days)).isoformat()
+    existing = {
+        row['cert_type']: row['record_sha256']
+        for row in app.compliance_vault.list_certs(sku=sku, market_id=market_id, include_revoked=True)['items']
+    }
+    seeded = {}
+    for cert_type, ref in (('HS_CODE', '85044095'), ('RU_LABELING', 'RU-LBL-SYN-001')):
+        kwargs = {
+            'sku': sku,
+            'market_id': market_id,
+            'cert_type': cert_type,
+            'certificate_ref': ref,
+            'evidence_sha256': SYNTH_COMPLIANCE_SHA,
+            'issuer': 'Synthetic Compliance Authority',
+            'issued_at': issued_at,
+            'expires_at': expires_at,
+            'confirmed': True,
+            'idempotency_key': f'{idempotency_prefix}:{sku}:{market_id}:{cert_type}:{expires_days}',
+            'actor': 'Synthetic Fixture',
+        }
+        if cert_type in existing:
+            kwargs['expected_record_sha256'] = existing[cert_type]
+        seeded[cert_type] = app.compliance_vault.upsert(**kwargs)['item']
+    return seeded
 
 def metadata(app):
  c=app.listing_schema.connection(app.live.config());base={};attr_parent={}
@@ -68,6 +99,7 @@ def install(app, *, first_trial=False):
     app.listings.save(**target,payload=p,expected_revision=v['revision'],expected_source_sha256=v['source_sha256'])
     owner=app.owner_reviews.get(**target)
     app.owner_reviews.record(**target,expected_binding_sha256=owner['binding_sha256'],expected_review_sha256=owner['review_sha256'],checks={k:dict(status='confirmed',source_ref='synthetic:'+k,note='Synthetic explicit responsible owner')for k in owner['requirements']},decision='owner_confirmed',reviewer='Synthetic owner',confirmed=True,idempotency_key='synthetic-publish-owner')
+    seed_compliance(app, p['fields']['sku'])
     v=app.listings.get(**target);assert not v['missing'],v['checks']
     trial_data={}
     if first_trial:

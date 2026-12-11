@@ -65,7 +65,8 @@ FULL_MODULES = FAST_MODULES + ['test_product_evidence', 'test_sourcing_channels'
                                'test_optional_plugins', 'test_feishu_longconn',
                                'test_market_profiles', 'test_marketplace_adapters', 'test_chrome_companion_bridge',
                                'test_m1_trial_cockpit', 'test_marketplace_settlement_import', 'test_chrome_companion_installer',
-                               'test_compliance_vault', 'test_platform_oauth', 'test_north_star_kpis', 'test_phase5_alerts', 'test_phase5_wiring']
+                               'test_compliance_vault', 'test_platform_oauth', 'test_north_star_kpis', 'test_phase5_alerts', 'test_phase5_wiring',
+                               'test_canonical_catalog', 'test_warehouse_lots', 'test_channel_content_policy', 'test_phase6_wiring']
 NOT_COVERED = ['Native Harness/Codex/Hermes desktop interaction and host versions',
                'Physical devices, real stores, provider models, payments, messages and publishing',
                'Python suites outside the explicit profile allowlist; whole-product acceptance',

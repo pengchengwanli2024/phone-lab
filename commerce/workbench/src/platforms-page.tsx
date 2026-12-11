@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { callTool, errorMessage } from './api';
+import { CanonicalCatalogPanel } from './canonical-catalog-panel';
 import { ComplianceVaultPanel } from './compliance-vault-panel';
 import { GlobalMarketsPanel } from './global-markets-panel';
 import { PlatformOAuthStatusPanel } from './platform-oauth-status-panel';
+import { WarehouseLotsPanel } from './warehouse-lots-panel';
 import { Badge, Button, Dialog, Empty, ErrorNotice, Panel } from './ui';
 
 type StoreEntry = {
@@ -147,7 +149,7 @@ export function PlatformsPage({ onNavigate }: { onNavigate: (tab: string) => voi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmRead, setConfirmRead] = useState<{ store: StoreEntry; resource: string; days: number; key: string } | null>(null);
-  const [subView, setSubView] = useState<'connections' | 'global-markets' | 'compliance-vault' | 'oauth-status'>('connections');
+  const [subView, setSubView] = useState<'connections' | 'global-markets' | 'compliance-vault' | 'oauth-status' | 'canonical-catalog' | 'warehouse-lots'>('connections');
 
   const metaGenRef = useRef(0);
   const snapGenRef = useRef(0);
@@ -379,6 +381,8 @@ export function PlatformsPage({ onNavigate }: { onNavigate: (tab: string) => voi
         <Button aria-pressed={subView === 'global-markets'} onClick={() => setSubView('global-markets')}>全球市场与合规试算</Button>
         <Button aria-pressed={subView === 'compliance-vault'} onClick={() => setSubView('compliance-vault')}>合规证照金库</Button>
         <Button aria-pressed={subView === 'oauth-status'} onClick={() => setSubView('oauth-status')}>OAuth 自动刷新状态</Button>
+        <Button aria-pressed={subView === 'canonical-catalog'} onClick={() => setSubView('canonical-catalog')}>多站点目录</Button>
+        <Button aria-pressed={subView === 'warehouse-lots'} onClick={() => setSubView('warehouse-lots')}>多仓批次与头程</Button>
       </div>
 
       {subView === 'global-markets' ? (
@@ -387,6 +391,10 @@ export function PlatformsPage({ onNavigate }: { onNavigate: (tab: string) => voi
         <ComplianceVaultPanel active embedded />
       ) : subView === 'oauth-status' ? (
         <PlatformOAuthStatusPanel active embedded />
+      ) : subView === 'canonical-catalog' ? (
+        <CanonicalCatalogPanel active embedded />
+      ) : subView === 'warehouse-lots' ? (
+        <WarehouseLotsPanel active embedded />
       ) : <>
       <Panel title="添加并绑定店铺">
         <p className="muted">先选择平台，再在本机私有向导中填写授权、命名店铺并核对范围。可以分别保存多个店铺。</p>
