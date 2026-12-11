@@ -86,7 +86,7 @@ try{
  result.load.headers=await response.allHeaders();
  await page.screenshot({path:path.join(out,'overview-1440-light.png'),fullPage:false});
  await page.locator('.r-search').click();
- let objectDialog=page.getByRole('dialog');
+ let objectDialog=page.getByRole('dialog',{name:'查找工作',exact:true});
  await objectDialog.getByRole('searchbox').fill('核对研究来源');
  const taskHit=objectDialog.locator('[data-object-kind="task"]').filter({hasText:'核对研究来源'}).first();
  await taskHit.waitFor();
@@ -97,14 +97,14 @@ try{
  await page.locator('.r-app[data-module="tasks"]').waitFor();
  assert.equal(new URL(page.url()).searchParams.get('case_id'),taskId);
  await page.goto(origin+'/workspace?tab=overview&demo=true');await page.locator('.r-dashboard').waitFor();
- await page.locator('.r-search').click();objectDialog=page.getByRole('dialog');
+ await page.locator('.r-search').click();objectDialog=page.getByRole('dialog',{name:'查找工作',exact:true});
  await objectDialog.getByRole('searchbox').fill(caseId);
  const productHit=objectDialog.locator('[data-object-kind="product"][data-object-id="'+caseId+'"]');
  await productHit.waitFor();await productHit.click();await objectDialog.waitFor({state:'hidden'});
  await page.locator('.r-app[data-module="workspace"]').waitFor();
  assert.equal(new URL(page.url()).searchParams.get('case_id'),caseId);
  await page.setViewportSize({width:390,height:844});
- await page.locator('.r-search').click();objectDialog=page.getByRole('dialog');
+ await page.locator('.r-search').click();objectDialog=page.getByRole('dialog',{name:'查找工作',exact:true});
  await objectDialog.getByRole('searchbox').fill('核对研究来源');
  await objectDialog.locator('[data-object-kind="task"]').first().waitFor();
  const objectDialogWidth=await objectDialog.evaluate(e=>({scrollWidth:e.scrollWidth,clientWidth:e.clientWidth,viewport:innerWidth}));
@@ -112,7 +112,7 @@ try{
  await page.screenshot({path:path.join(out,'finder-objects-390-light.png'),fullPage:false});
  await objectDialog.getByRole('button',{name:'关闭弹窗'}).click();await objectDialog.waitFor({state:'hidden'});
  await page.setViewportSize({width:1440,height:960});
- await page.locator('.r-search').click();objectDialog=page.getByRole('dialog');
+ await page.locator('.r-search').click();objectDialog=page.getByRole('dialog',{name:'查找工作',exact:true});
  await objectDialog.getByRole('searchbox').fill('SIM-1001');
  const orderHit=objectDialog.locator('[data-object-kind="order"][data-object-id="SIM-1001"]');
  await orderHit.waitFor();await orderHit.click();await objectDialog.waitFor({state:'hidden'});
@@ -143,8 +143,8 @@ try{
   assert.equal(await earlyPage.locator('#commerce-embedded-legacy').count(),0,'The application can render before deferred inline data arrives');
   assert.equal(await earlyPage.evaluate(()=>document.readyState),'loading');
   releaseTail();await earlyPage.waitForLoadState('domcontentloaded');
-  await earlyPage.locator('.r-search').click();await earlyPage.getByRole('dialog').getByRole('searchbox').fill('creative');
-  await earlyPage.getByRole('dialog').locator('[data-finder-route="creative"]').click();
+  await earlyPage.locator('.r-search').click();const earlyFinder=earlyPage.getByRole('dialog',{name:'查找工作',exact:true});await earlyFinder.getByRole('searchbox').fill('creative');
+  await earlyFinder.locator('[data-finder-route="creative"]').click();
   await earlyPage.frameLocator('iframe[title="专业业务模块"]').locator('.app[data-workspace-tab="creative"][data-view-ready="true"]').waitFor();
   result.checks.push({kind:'progressiveInline',paintBeforeData:true,legacyDecodedAfterData:true});
  }finally{releaseTail?.();await earlyContext.close();gate.closeAllConnections();await new Promise(resolve=>gate.close(resolve));}
@@ -179,7 +179,7 @@ try{
  const exceptionRecord={event_id:'synthetic-regression-handling',platform:'ozon',store_id:'SYN-HANDLING-STORE',market:'RU',fulfillment:'FBS',warehouse:'SYN-HANDLING-WH',observed_at:new Date(exceptionNow-30000).toISOString(),source_ref:'synthetic:regression-handling',kind:'order',data:{order_id:'SYN-HANDLING-ORDER',sku:'SYN-HANDLING-SKU',quantity:1,status:'awaiting_packaging',ship_by:new Date(exceptionNow+7200000).toISOString()}};
  await invoke('commerce_ops_record',{demo:true,record:exceptionRecord});
  await page.goto(origin+'/workspace?tab=overview&demo=true');await page.locator('.r-dashboard').waitFor();
- await page.locator('.r-search').click();const storeFinder=page.getByRole('dialog');await storeFinder.getByRole('searchbox').fill('store-ops');
+ await page.locator('.r-search').click();const storeFinder=page.getByRole('dialog',{name:'查找工作',exact:true});await storeFinder.getByRole('searchbox').fill('store-ops');
  await storeFinder.locator('[data-finder-route="store-ops"]').click();await storeFinder.waitFor({state:'hidden'});
  await page.getByRole('heading',{name:/^日常运营/}).waitFor();
  const exceptionRow=page.locator('.r-operation-list > li').filter({hasText:exceptionRecord.data.sku}).filter({hasText:'待备货'}).first();
@@ -229,7 +229,7 @@ try{
  result.checks.push({kind:'exceptionHandling',assigned:true,takeover:true,deferredWithoutResolution:true,resolvedCurrentSource:true,reopenedOnSourceChange:true,widths:[1440,390],shopWrites:false,messagesSent:false});
  await page.setViewportSize({width:1440,height:960});await page.locator('#react-theme').selectOption('light');
  await page.goto(origin+'/workspace?tab=overview&demo=true');await page.locator('.r-dashboard').waitFor();
- await page.locator('.r-search').click();const decisionFinder=page.getByRole('dialog');await decisionFinder.getByRole('searchbox').fill('decisions');
+ await page.locator('.r-search').click();const decisionFinder=page.getByRole('dialog',{name:'查找工作',exact:true});await decisionFinder.getByRole('searchbox').fill('decisions');
  await decisionFinder.locator('[data-finder-route="decisions"]').click();await decisionFinder.waitFor({state:'hidden'});
  await page.getByRole('heading',{name:'经营决策检查',exact:true}).waitFor();await page.getByRole('button',{name:'实验评估',exact:true}).click();
  const experimentPanel=page.locator('.r-panel').filter({has:page.getByRole('heading',{name:'可追踪增长实验',exact:true})});
@@ -326,7 +326,7 @@ try{
    idempotency_key:'synthetic-sop-fact'});
  await invoke('commerce_memory_confirm',{memory_id:sopFact.id,expected_revision:sopFact.revision,expected_sha256:sopFact.sha256,confirmed:true,idempotency_key:'synthetic-sop-fact-confirm'});
  await page.goto(origin+'/workspace?tab=overview&demo=true');await page.locator('.r-dashboard').waitFor();
- await page.locator('.r-search').click();const memoryFinder=page.getByRole('dialog');await memoryFinder.getByRole('searchbox').fill('memory');
+ await page.locator('.r-search').click();const memoryFinder=page.getByRole('dialog',{name:'查找工作',exact:true});await memoryFinder.getByRole('searchbox').fill('memory');
  await memoryFinder.locator('[data-finder-route="memory"]').click();await memoryFinder.waitFor({state:'hidden'});
  await page.getByRole('heading',{name:'资料与知识',exact:true}).waitFor();
  const sopPanel=page.locator('.r-panel').filter({has:page.getByRole('heading',{name:'可发布 SOP',exact:true})});
@@ -509,7 +509,7 @@ try{
  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
  await page.screenshot({path:path.join(out,'overview-390-dark.png'),fullPage:false});
  await page.setViewportSize({width:1440,height:960});
- const find=async route=>{await page.locator('.r-search').click();const dialog=page.getByRole('dialog');const before=await dialog.boundingBox();await dialog.getByRole('searchbox').fill(route);const target=dialog.locator('[data-finder-route="'+route+'"]');await target.waitFor();const after=await dialog.boundingBox();for(const key of ['x','y','width','height'])assert.ok(Math.abs(before[key]-after[key])<=1,'Finder geometry stays fixed while filtering: '+key);await target.click();await dialog.waitFor({state:'hidden'});await page.locator('.r-app[data-module="'+route+'"]').waitFor();};
+ const find=async route=>{await page.locator('.r-search').click();const dialog=page.getByRole('dialog',{name:'查找工作',exact:true});const before=await dialog.boundingBox();await dialog.getByRole('searchbox').fill(route);const target=dialog.locator('[data-finder-route="'+route+'"]');await target.waitFor();const after=await dialog.boundingBox();for(const key of ['x','y','width','height'])assert.ok(Math.abs(before[key]-after[key])<=1,'Finder geometry stays fixed while filtering: '+key);await target.click();await dialog.waitFor({state:'hidden'});await page.locator('.r-app[data-module="'+route+'"]').waitFor();};
  await find('operations');
  await page.locator('.r-cost-page input[name="price"]').waitFor();
  result.checks.push({kind:'routeTitle',overview:result.load.title,cost:await page.title(),visibleHeadings:await page.locator('.r-cost-page h1').allTextContents()});

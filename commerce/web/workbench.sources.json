@@ -136,6 +136,7 @@
     "workbench/src/capability-history.tsx": "925c7efccb73439175c5e990d9c73c6f25bc4b7da2dea188ab27f10287386859",
     "workbench/src/catalog-browser.tsx": "9fc3676b020af98f0f346818b9e946cdd86efb2b514c366469e62f2d5fb25500",
     "workbench/src/companion-inbox-panel.tsx": "a02d526c0799126b6e4612bf98c729f1a257add0ab14fb6fc547cb3461949994",
+    "workbench/src/compliance-vault-panel.tsx": "40a8a1d1dde2fb4776e6dbb3bc6a11c74eb60fdf11e1447072508bac292e7d4f",
     "workbench/src/connections-page.tsx": "dcf31a099b9ac715fa0f07592175de807164cf2b88380820f47ec5cd33002409",
     "workbench/src/copilot-scope.ts": "3b4f4c85305d32c81c933bf8a216cc5a7d60759fc3952883695adf972eaaf885",
     "workbench/src/cost-contract.ts": "4c62378901cd72a4b9c492a6a7733e2dbb74a8504f3a67daef7c6b9b351213b2",
@@ -192,6 +193,7 @@
     "workbench/src/module-navigation.css": "0e655ebe5e883534298c778c5a05171017de8911658c3ab11217c9dac1588afd",
     "workbench/src/module-navigation.tsx": "1a430a0bb713232375a820754e99930b9d30b2ac129a4419402c7e1828d1275d",
     "workbench/src/navigation.ts": "ff3cefcf06b939a08d5c121f9b8ef07cfc3217a8fefd448eac1a1f5e1f21bcb1",
+    "workbench/src/north-star-scorecard-panel.tsx": "c1a63d00f59c92b46aa315525ef683fbdc210012533c9b76e27079cd6e8f247d",
     "workbench/src/operating-alert-evidence.tsx": "8043963bb1134483d2a5684d2d26be657bcdff7bb4274e408f82c6059a3e77af",
     "workbench/src/operating-alert-handling.tsx": "44eed1294027b444156c62a8bebf54f2f8054aecaad6e616d9241b5617d20a6e",
     "workbench/src/operating-alert-state.ts": "cf51f69f975af1b3efb6827da8cf32abecb463f8bdfd3e80741ed7ebbfa58023",
@@ -224,7 +226,7 @@
     "workbench/src/overview-statistics.css": "05e74d03057df00cdebd71c6691791e72e1343b683a2c048dc3850e302836788",
     "workbench/src/overview-statistics.tsx": "94abcbb0c681d7fcf77f4f7f897fb47c09a98f5ce81292d4b6ba3bc7fab19994",
     "workbench/src/overview-widgets.tsx": "be8bc4099f5343aab642b5dfc91ec45ccee7359d51bfa16afd39ac19b1a0a980",
-    "workbench/src/overview.tsx": "7c00e5ac111754453a7e0b8201596be4a3274c2b9036b9b15af55c274b0d2027",
+    "workbench/src/overview.tsx": "d1478e26422c433bdb837c131c14b9d4bbff0fb5735be46d8a3ede65a82d7ce1",
     "workbench/src/owner-review.css": "cecc24c3a4d55923f05717edc751ae4ac584c08c98b748990a591a6765da9de1",
     "workbench/src/owner-review.tsx": "60f82ebfce8fe2a1cd553edd4aab6f78861867ed5f72236c88697896a90d47b3",
     "workbench/src/ozon-finance-guard-panel.tsx": "21bef438225c598846a4f96d8497622e5209f3e718fd011636f011ed3a2ed87a",
@@ -239,7 +241,8 @@
     "workbench/src/pipeline-board-state.ts": "4b6feab0ea11ae551c0acf3ef8f00e6121a3e922fb6ce740b9218c3ed0717e0a",
     "workbench/src/pipeline-board.css": "bed65e6fed78dfc5fd3b7b7c1454a60a4903f3e2b97a65eff0221f64dd3a1fc0",
     "workbench/src/pipeline-board.tsx": "4ba18d6a4a1b675e7330ace2edcdc3a7dfd769974c9e548946b9b92a5d07c17e",
-    "workbench/src/platforms-page.tsx": "1da450dc17dac1b93be8c8146177d294b502d48fad9f7894f0b7779b7ed07a1f",
+    "workbench/src/platform-oauth-status-panel.tsx": "b538c849cd7f9ed71380685260100a1ab49f87706a4b894ed7a67aebb2f02843",
+    "workbench/src/platforms-page.tsx": "a0b337a7385f54cae946996c303afbe6c86debdef53ba4b173506d0bd7399cad",
     "workbench/src/product-cost-scenarios.tsx": "e3474bbdfb4507502752983a186228d69d581e66cdfc588f779acd51e1860d33",
     "workbench/src/product-identity-status.ts": "7f7e8b658077f8a8f02821d0e99e4c6761a6a46d0ef4eb06c2b9f35889a9ab28",
     "workbench/src/product-label.ts": "bcb2c589cf4c90e85a412dd667599b3339104e8e6fd4d36cc70e43ff7b7dd6f4",
@@ -286,7 +289,7 @@
     "workbench/tsconfig.json": "16df545399b464afd3b7bdb20f6b0762372d0df41769ba9ee4b7ddff9c4e0a83"
   },
   "outputs": {
-    "web/workbench.bundle.js": "0ab587ebde0771dcc995193ac6abe9c3ecde98916c175bbc1d4a63edc1e996da",
+    "web/workbench.bundle.js": "1b40912ca1114281be41dec6e8b227e9d6c8151ff1ab20d3f6ccd7bb2b9c903d",
     "web/workbench.bundle.css": "1b148472f4e44ca92c7c13ef209da7a5fcc4b4f46c009216e64c6f44f4e3e468"
   }
 }

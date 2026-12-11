@@ -17,6 +17,7 @@ import { OverviewMetrics, type Dashboard, type OrderSnapshot } from './overview-
 import type { ListingTarget } from './listing-observation';
 import { readCasePipeline, targetDirectory, type CasePipeline, type TargetDirectory } from './overview-pipeline';
 import { M1CockpitPanel } from './m1-cockpit-panel';
+import { NorthStarScorecardPanel } from './north-star-scorecard-panel';
 
 /** Bounded so one visit never fans out into an unbounded number of product reads. */
 export const PRODUCT_PREVIEW=2, PRODUCT_LIMIT=12;
@@ -50,6 +51,7 @@ export function Overview({ demo, navigate, active = true, onThread, onResearch, 
   const [expanded,setExpanded]=useState(false),[caseDetails,setCaseDetails]=useState<Record<string,Product|null>>({});
   const [pipelines,setPipelines]=useState<Record<string,CasePipeline>>({}),[allProducts,setAllProducts]=useState(false);
   const [m1Open,setM1Open]=useState(false);
+  const [scorecardOpen,setScorecardOpen]=useState(false);
   const requested=useRef(new Set<string>());
   async function loadProducts(items:CaseItem[],directory:TargetDirectory|undefined,revision:number){
     const fresh=items.filter(item=>!requested.current.has(item.id));if(!fresh.length)return;
@@ -172,6 +174,7 @@ export function Overview({ demo, navigate, active = true, onThread, onResearch, 
     </div>
     <div className="r-dashboard-activity"><RecentTasks tasks={data.tasks} navigate={navigate}/><OperatingHints items={hints.slice(0,3)}/></div>
     <details className="r-dashboard-analytics" onToggle={e=>setM1Open(e.currentTarget.open)}><summary><span><Icon name="store"/>M1 首款试销驾驶舱</span><span>核对 7 阶段就绪度与下一步<Icon name="chevronDown"/></span></summary>{m1Open&&<M1CockpitPanel active={active&&m1Open} embedded demo={demo} onNavigate={navigate}/>}</details>
+    <details className="r-dashboard-analytics" onToggle={e=>setScorecardOpen(e.currentTarget.open)}><summary><span><Icon name="chart"/>北极星经营评分卡</span><span>核对 8 项 KPI 与 M1/M2/M3 放行门禁<Icon name="chevronDown"/></span></summary>{scorecardOpen&&<NorthStarScorecardPanel active={active&&scorecardOpen} embedded demo={demo} onNavigate={navigate}/>}</details>
     <details className="r-dashboard-analytics"><summary><span><Icon name="chart"/>经营统计与库存</span><span>查看库存口径与提醒<Icon name="chevronDown"/></span></summary><div className="r-dashboard-analytics-grid"><InventoryAndAlerts dashboard={data.dashboard} alerts={data.alerts} demo={demo} loading={loading} navigate={navigate}/></div></details>
     {followupId!==null&&<Followups demo={demo} followupId={followupId} close={()=>setFollowupId(null)} changed={()=>void attention.refresh()} openOriginal={openOriginal}/>}</div>;
 }

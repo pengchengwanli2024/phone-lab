@@ -64,6 +64,10 @@ def _stamp(days: int = 0) -> str:
     return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
 
 
+def _date_str(days: int = 0) -> str:
+    return (datetime.now(timezone.utc).date() + timedelta(days=days)).isoformat()
+
+
 def _valid_nav_tabs() -> set[str]:
     nav_path = COMMERCE_DIR / 'workbench' / 'src' / 'navigation.ts'
     text = nav_path.read_text(encoding='utf-8')
@@ -245,6 +249,25 @@ def _make_ready_readers(
         'live_reconciliation': rec_doc if reconciliation_live else None,
         'synthetic_reconciliation': None if reconciliation_live else rec_doc,
     }
+    default_active = (
+        ['HS_CODE', 'RU_LABELING']
+        if platform == 'ozon'
+        else ['EU_VAT', 'EPR_PACKAGING', 'GPSR_EU_RP']
+    )
+    vault_gate = {
+        'available': True,
+        'status': 'PASS',
+        'preflight_status': 'READY',
+        'active_certs': list(default_active),
+        'missing_certs': [],
+        'expired_certs': [],
+        'revoked_certs': [],
+        'not_yet_effective_certs': [],
+        'expiring_soon': [],
+        'blocking_reasons': [],
+        'expiring_reasons': [],
+        'vault_record_count': len(default_active),
+    }
     return {
         'case_row': case_row,
         'dossier': dossier,
@@ -252,6 +275,7 @@ def _make_ready_readers(
         'submission': submission,
         'guards': guards,
         'accrual_state': accrual_state,
+        'vault_gate': vault_gate,
     }
 
 
@@ -263,6 +287,11 @@ def _to_reader_fns(bundle: dict) -> dict:
         'get_listing_submission': lambda cid, plat, sref, mkt: bundle['submission'],
         'get_price_guards': lambda skus: bundle['guards'],
         'get_accrual_and_settlement': lambda plat, sref, mkt, synth: bundle['accrual_state'],
+        'evaluate_compliance_gate': (
+            bundle['evaluate_compliance_gate']
+            if 'evaluate_compliance_gate' in bundle
+            else (lambda sku, market_id, *, category, fulfillment_mode, entity_type: bundle['vault_gate'])
+        ),
     }
 
 
@@ -332,11 +361,28 @@ class M1TrialCockpitUnitTests(unittest.TestCase):
                 'get_listing_submission': lambda *a: None,
                 'get_price_guards': lambda skus: [],
                 'get_accrual_and_settlement': lambda *a: None,
+                'evaluate_compliance_gate': lambda *a, **kw: {'status': 'PASS', 'preflight_status': 'READY'},
             },
         )
         self.assertEqual(res_synth['case_id'], 'syn-1')
         self.assertTrue(res_synth['case_synthetic'])
         self.assertEqual(res_synth['overall_status'], 'IN_PROGRESS')
+
+        # Without a compliance vault wired, Stage 3 MUST fail closed even when dossier/SKU is missing
+        res_no_vault = cockpit.evaluate_m1_cockpit(
+            include_synthetic=True,
+            readers={
+                'list_cases': lambda: synth_only,
+                'get_evidence': lambda cid: None,
+                'get_owner_review': lambda *a: None,
+                'get_listing_submission': lambda *a: None,
+                'get_price_guards': lambda skus: [],
+                'get_accrual_and_settlement': lambda *a: None,
+            },
+        )
+        self.assertEqual(res_no_vault['overall_status'], 'BLOCKED')
+        self.assertEqual(res_no_vault['stages'][2]['status'], 'BLOCKED')
+        self.assertIn('compliance_vault_unavailable', res_no_vault['stages'][2]['blockers'])
 
         mixed = [
             {
@@ -376,6 +422,7 @@ class M1TrialCockpitUnitTests(unittest.TestCase):
                 'get_listing_submission': lambda *a: None,
                 'get_price_guards': lambda skus: [],
                 'get_accrual_and_settlement': lambda *a: None,
+                'evaluate_compliance_gate': lambda *a, **kw: {'status': 'PASS', 'preflight_status': 'READY'},
             },
         )
         self.assertEqual(res_pick['case_id'], 'real-ozon')
@@ -439,40 +486,169 @@ class M1TrialCockpitUnitTests(unittest.TestCase):
         self.assertEqual(res_blk['overall_status'], 'BLOCKED')
 
     def test_stage_3_economics_compliance_and_scope_mismatch_guards(self):
-        # Missing required ozon_ru certs -> HOLD
+        # Missing required ozon_ru certs in ComplianceVault -> BLOCKED even if caller passes declared_certs
         bundle = _make_ready_readers()
-        res_cert = cockpit.evaluate_m1_cockpit(readers=_to_reader_fns(bundle))
+        bundle['vault_gate'] = {
+            'available': True,
+            'status': 'BLOCKED',
+            'preflight_status': 'HOLD',
+            'active_certs': [],
+            'missing_certs': ['HS_CODE', 'RU_LABELING'],
+            'expired_certs': [],
+            'revoked_certs': [],
+            'not_yet_effective_certs': [],
+            'expiring_soon': [],
+            'blocking_reasons': ['missing_cert:HS_CODE', 'missing_cert:RU_LABELING'],
+            'expiring_reasons': [],
+            'vault_record_count': 0,
+        }
+        res_cert = cockpit.evaluate_m1_cockpit(
+            declared_certs=['HS_CODE', 'RU_LABELING'],
+            readers=_to_reader_fns(bundle),
+        )
         s3 = res_cert['stages'][2]
-        self.assertEqual(s3['status'], 'HOLD')
+        self.assertEqual(s3['status'], 'BLOCKED')
+        self.assertEqual(res_cert['overall_status'], 'BLOCKED')
         self.assertEqual(s3['nav_tab'], 'operations')
         self.assertIn('missing_cert:HS_CODE', s3['blockers'])
         self.assertIn('missing_cert:RU_LABELING', s3['blockers'])
+        self.assertEqual(s3['meta']['compliance_source'], 'compliance_vault')
+        self.assertEqual(s3['meta']['compliance_vault_status'], 'BLOCKED')
+        self.assertEqual(s3['meta']['missing_certifications'], ['HS_CODE', 'RU_LABELING'])
+
+        # Expired, revoked, and not-yet-effective certs in ComplianceVault -> BLOCKED with exact reasons
+        for cert_case, patch_fields, expected_blocker, meta_key in (
+            (
+                'expired',
+                {
+                    'status': 'BLOCKED',
+                    'preflight_status': 'HOLD',
+                    'active_certs': ['RU_LABELING'],
+                    'missing_certs': ['HS_CODE'],
+                    'expired_certs': [{'cert_type': 'HS_CODE', 'expires_at': '2026-01-01', 'days_remaining': -5}],
+                    'blocking_reasons': ['expired_cert:HS_CODE', 'missing_cert:HS_CODE'],
+                },
+                'expired_cert:HS_CODE',
+                'compliance_expired_certs',
+            ),
+            (
+                'revoked',
+                {
+                    'status': 'BLOCKED',
+                    'preflight_status': 'HOLD',
+                    'active_certs': ['HS_CODE'],
+                    'missing_certs': ['RU_LABELING'],
+                    'revoked_certs': [{'cert_type': 'RU_LABELING', 'revocation_reason': 'Synthetic recall'}],
+                    'blocking_reasons': ['revoked_cert:RU_LABELING', 'missing_cert:RU_LABELING'],
+                },
+                'revoked_cert:RU_LABELING',
+                'compliance_revoked_certs',
+            ),
+            (
+                'not_yet_effective',
+                {
+                    'status': 'BLOCKED',
+                    'preflight_status': 'HOLD',
+                    'active_certs': ['RU_LABELING'],
+                    'missing_certs': ['HS_CODE'],
+                    'not_yet_effective_certs': [{'cert_type': 'HS_CODE', 'issued_at': '2099-01-01'}],
+                    'blocking_reasons': ['not_yet_effective_cert:HS_CODE', 'missing_cert:HS_CODE'],
+                },
+                'not_yet_effective_cert:HS_CODE',
+                'compliance_not_yet_effective_certs',
+            ),
+        ):
+            with self.subTest(cert_case=cert_case):
+                b_cert = _make_ready_readers()
+                b_cert['vault_gate'].update(patch_fields)
+                r_cert = cockpit.evaluate_m1_cockpit(readers=_to_reader_fns(b_cert))
+                self.assertEqual(r_cert['stages'][2]['status'], 'BLOCKED')
+                self.assertEqual(r_cert['overall_status'], 'BLOCKED')
+                self.assertIn(expected_blocker, r_cert['stages'][2]['blockers'])
+                self.assertEqual(len(r_cert['stages'][2]['meta'][meta_key]), 1)
+
+        # expiring_soon warning in ComplianceVault -> HOLD (NEVER READY!)
+        bundle_exp = _make_ready_readers()
+        bundle_exp['vault_gate']['expiring_soon'] = [
+            {'cert_type': 'RU_LABELING', 'expires_at': _date_str(12), 'days_remaining': 12}
+        ]
+        bundle_exp['vault_gate']['expiring_reasons'] = ['expiring_within_30d:RU_LABELING:12d']
+        res_exp = cockpit.evaluate_m1_cockpit(readers=_to_reader_fns(bundle_exp))
+        s3_exp = res_exp['stages'][2]
+        self.assertEqual(s3_exp['status'], 'HOLD')
+        self.assertEqual(res_exp['overall_status'], 'IN_PROGRESS')
+        self.assertEqual(s3_exp['blockers'], ['expiring_within_30d:RU_LABELING:12d'])
+        self.assertEqual(s3_exp['meta']['compliance_vault_status'], 'PASS')
+        self.assertEqual(s3_exp['meta']['compliance_expiring_reasons'], ['expiring_within_30d:RU_LABELING:12d'])
+
+        # Vault unavailable / exception / malformed response MUST fail closed (BLOCKED)
+        for fail_case, make_readers in (
+            (
+                'missing_reader',
+                lambda b: {k: v for k, v in _to_reader_fns(b).items() if k != 'evaluate_compliance_gate'},
+            ),
+            (
+                'available_false',
+                lambda b: {
+                    **_to_reader_fns(b),
+                    'evaluate_compliance_gate': lambda *a, **kw: {'available': False, 'error': 'compliance_vault_unavailable'},
+                },
+            ),
+            (
+                'raises_exception',
+                lambda b: {
+                    **_to_reader_fns(b),
+                    'evaluate_compliance_gate': lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('vault_db_locked')),
+                },
+            ),
+            (
+                'malformed_status',
+                lambda b: {
+                    **_to_reader_fns(b),
+                    'evaluate_compliance_gate': lambda *a, **kw: {'status': 'MAYBE'},
+                },
+            ),
+        ):
+            with self.subTest(fail_case=fail_case):
+                b_fail = _make_ready_readers()
+                r_fail = cockpit.evaluate_m1_cockpit(readers=make_readers(b_fail))
+                self.assertEqual(r_fail['stages'][2]['status'], 'BLOCKED')
+                self.assertEqual(r_fail['overall_status'], 'BLOCKED')
+                self.assertIn('compliance_vault_unavailable', r_fail['stages'][2]['blockers'])
+                self.assertEqual(r_fail['stages'][2]['meta']['compliance_vault_status'], 'UNAVAILABLE')
+
+        # Missing SKU with dossier present -> fail closed BLOCKED (compliance_vault_sku_missing)
+        bundle_nosku = _make_ready_readers(sku='')
+        res_nosku = cockpit.evaluate_m1_cockpit(readers=_to_reader_fns(bundle_nosku))
+        self.assertEqual(res_nosku['stages'][2]['status'], 'BLOCKED')
+        self.assertIn('compliance_vault_sku_missing', res_nosku['stages'][2]['blockers'])
+        self.assertEqual(res_nosku['stages'][2]['meta']['compliance_vault_status'], 'SKU_MISSING')
+
+        # Vault PASS with preflight_status HOLD (e.g. undeclared entity_type) -> HOLD
+        bundle_ent = _make_ready_readers()
+        bundle_ent['vault_gate']['preflight_status'] = 'HOLD'
+        res_ent = cockpit.evaluate_m1_cockpit(readers=_to_reader_fns(bundle_ent))
+        self.assertEqual(res_ent['stages'][2]['status'], 'HOLD')
+        self.assertIn('compliance_entity_or_review_pending', res_ent['stages'][2]['blockers'])
 
         # Negative net contribution -> BLOCKED
         bundle_neg = _make_ready_readers()
         bundle_neg['dossier']['economics']['contribution'] = '-5.00'
-        res_neg = cockpit.evaluate_m1_cockpit(
-            declared_certs=['HS_CODE', 'RU_LABELING'],
-            readers=_to_reader_fns(bundle_neg),
-        )
+        res_neg = cockpit.evaluate_m1_cockpit(readers=_to_reader_fns(bundle_neg))
         self.assertEqual(res_neg['stages'][2]['status'], 'BLOCKED')
         self.assertIn('non_positive_net_contribution', res_neg['stages'][2]['blockers'])
 
         # Planned price below floor -> BLOCKED
         bundle_low = _make_ready_readers()
         bundle_low['dossier']['trial_cost']['planned_price_check'] = {'status': 'below_floor'}
-        res_low = cockpit.evaluate_m1_cockpit(
-            declared_certs=['HS_CODE', 'RU_LABELING'],
-            readers=_to_reader_fns(bundle_low),
-        )
+        res_low = cockpit.evaluate_m1_cockpit(readers=_to_reader_fns(bundle_low))
         self.assertEqual(res_low['stages'][2]['status'], 'BLOCKED')
         self.assertIn('planned_price_below_floor', res_low['stages'][2]['blockers'])
 
-        # Prohibited category triggers market_profiles STOP -> BLOCKED
+        # Prohibited category triggers STOP -> BLOCKED even if vault mock returns PASS
         bundle_stop = _make_ready_readers()
         res_stop = cockpit.evaluate_m1_cockpit(
             category='prohibited_weapons',
-            declared_certs=['HS_CODE', 'RU_LABELING'],
             readers=_to_reader_fns(bundle_stop),
         )
         self.assertEqual(res_stop['stages'][2]['status'], 'BLOCKED')
@@ -482,7 +658,6 @@ class M1TrialCockpitUnitTests(unittest.TestCase):
         bundle_mis = _make_ready_readers(platform='amazon', market='DE', store_ref='amz-eu')
         res_mis = cockpit.evaluate_m1_cockpit(
             market_id='ozon_ru',
-            declared_certs=['HS_CODE', 'RU_LABELING'],
             readers=_to_reader_fns(bundle_mis),
         )
         self.assertEqual(res_mis['stages'][2]['status'], 'BLOCKED')
@@ -1069,20 +1244,136 @@ class M1TrialCockpitRealCommerceIntegrationTests(unittest.TestCase):
             'test',
         )
 
+    def _upsert_cert(
+        self,
+        cert_type: str,
+        certificate_ref: str,
+        *,
+        issued_at: str,
+        expires_at: str | None = None,
+        revoked: bool = False,
+        revocation_reason: str | None = None,
+        expected_record_sha256: str | None = None,
+        idem_key: str,
+    ) -> dict:
+        args: dict = {
+            'sku': self.sku,
+            'market_id': 'ozon_ru',
+            'cert_type': cert_type,
+            'certificate_ref': certificate_ref,
+            'evidence_sha256': SHA_A,
+            'issuer': 'Synthetic Compliance Authority',
+            'issued_at': issued_at,
+            'confirmed': True,
+            'idempotency_key': idem_key,
+            'actor': 'Synthetic Compliance Officer',
+        }
+        if expires_at is not None:
+            args['expires_at'] = expires_at
+        if revoked:
+            args['revoked'] = True
+            args['revocation_reason'] = revocation_reason or 'Synthetic revocation'
+        if expected_record_sha256 is not None:
+            args['expected_record_sha256'] = expected_record_sha256
+        return self.app.invoke('commerce_compliance_vault_upsert', args, 'test')
+
     def test_full_real_commerce_progression_blocked_to_ready_and_zero_writes(self):
         self._seed_stages_1_to_4()
 
-        # Mid-flight: Stages 1-4 READY (with declared certs), Stage 5 NOT_STARTED, Stage 6 HOLD (SKU known, guard missing), Stage 7 NOT_STARTED
-        mid = cockpit.evaluate_m1_cockpit(
+        # Before seeding ComplianceVault: Stage 3 MUST BLOCK even if declared_certs are passed!
+        unseeded = cockpit.evaluate_m1_cockpit(
             self.app,
             market_id='ozon_ru',
             declared_certs=['HS_CODE', 'RU_LABELING'],
         )
+        self.assertEqual(unseeded['overall_status'], 'BLOCKED')
+        self.assertEqual(unseeded['stages'][2]['status'], 'BLOCKED')
+        self.assertIn('missing_cert:HS_CODE', unseeded['stages'][2]['blockers'])
+        self.assertIn('missing_cert:RU_LABELING', unseeded['stages'][2]['blockers'])
+        self.assertEqual(unseeded['stages'][2]['meta']['compliance_source'], 'compliance_vault')
+        self.assertEqual(unseeded['stages'][2]['meta']['compliance_vault_status'], 'BLOCKED')
+        self.assertEqual(unseeded['next_action']['stage_id'], 'economics_and_compliance')
+
+        # Expired HS_CODE + not-yet-effective RU_LABELING -> Stage 3 BLOCKED with exact vault reasons
+        hs_exp = self._upsert_cert(
+            'HS_CODE',
+            '85044095',
+            issued_at=_date_str(-90),
+            expires_at=_date_str(-1),
+            idem_key='cert-hs-expired',
+        )['item']
+        ru_future = self._upsert_cert(
+            'RU_LABELING',
+            'RU-LBL-SYN-001',
+            issued_at=_date_str(15),
+            expires_at=_date_str(365),
+            idem_key='cert-ru-future',
+        )['item']
+        exp_view = cockpit.evaluate_m1_cockpit(self.app, market_id='ozon_ru')
+        self.assertEqual(exp_view['overall_status'], 'BLOCKED')
+        self.assertEqual(exp_view['stages'][2]['status'], 'BLOCKED')
+        self.assertIn('expired_cert:HS_CODE', exp_view['stages'][2]['blockers'])
+        self.assertIn('not_yet_effective_cert:RU_LABELING', exp_view['stages'][2]['blockers'])
+
+        # Revoked RU_LABELING -> Stage 3 BLOCKED with revoked_cert:RU_LABELING
+        ru_rev = self._upsert_cert(
+            'RU_LABELING',
+            'RU-LBL-SYN-001',
+            issued_at=_date_str(-10),
+            expires_at=_date_str(180),
+            revoked=True,
+            revocation_reason='Synthetic label template revoked',
+            expected_record_sha256=ru_future['record_sha256'],
+            idem_key='cert-ru-revoked',
+        )['item']
+        rev_view = cockpit.evaluate_m1_cockpit(self.app, market_id='ozon_ru')
+        self.assertEqual(rev_view['overall_status'], 'BLOCKED')
+        self.assertEqual(rev_view['stages'][2]['status'], 'BLOCKED')
+        self.assertIn('revoked_cert:RU_LABELING', rev_view['stages'][2]['blockers'])
+        self.assertIn('expired_cert:HS_CODE', rev_view['stages'][2]['blockers'])
+
+        # Valid HS_CODE + expiring_soon (10d) RU_LABELING -> Stage 3 HOLD warning (NOT READY!)
+        self._upsert_cert(
+            'HS_CODE',
+            '85044095',
+            issued_at=_date_str(-10),
+            expires_at=_date_str(180),
+            expected_record_sha256=hs_exp['record_sha256'],
+            idem_key='cert-hs-active',
+        )
+        ru_soon = self._upsert_cert(
+            'RU_LABELING',
+            'RU-LBL-SYN-002',
+            issued_at=_date_str(-10),
+            expires_at=_date_str(10),
+            expected_record_sha256=ru_rev['record_sha256'],
+            idem_key='cert-ru-expiring-soon',
+        )['item']
+        soon_view = cockpit.evaluate_m1_cockpit(self.app, market_id='ozon_ru')
+        self.assertEqual(soon_view['overall_status'], 'IN_PROGRESS')
+        self.assertEqual(soon_view['stages'][2]['status'], 'HOLD')
+        self.assertIn('expiring_within_30d:RU_LABELING:10d', soon_view['stages'][2]['blockers'])
+        self.assertEqual(soon_view['stages'][2]['meta']['compliance_vault_status'], 'PASS')
+
+        # Renew RU_LABELING beyond 30d window -> Stage 3 flips to READY via ComplianceVault alone!
+        self._upsert_cert(
+            'RU_LABELING',
+            'RU-LBL-SYN-003',
+            issued_at=_date_str(-10),
+            expires_at=_date_str(180),
+            expected_record_sha256=ru_soon['record_sha256'],
+            idem_key='cert-ru-active',
+        )
+
+        # Mid-flight: Stages 1-4 READY (from ComplianceVault without declared_certs), Stage 5 NOT_STARTED, Stage 6 HOLD, Stage 7 NOT_STARTED
+        mid = cockpit.evaluate_m1_cockpit(self.app, market_id='ozon_ru')
         self.assertEqual(mid['case_id'], self.cid)
         self.assertFalse(mid['case_synthetic'])
         self.assertEqual(mid['overall_status'], 'IN_PROGRESS')
         self.assertEqual(mid['completed_stages'], 4)
         self.assertEqual([s['status'] for s in mid['stages'][:4]], ['READY', 'READY', 'READY', 'READY'])
+        self.assertEqual(mid['stages'][2]['meta']['compliance_vault_status'], 'PASS')
+        self.assertEqual(mid['stages'][2]['meta']['compliance_active_certs'], ['HS_CODE', 'RU_LABELING'])
         self.assertEqual(mid['stages'][4]['status'], 'NOT_STARTED')
         self.assertEqual(mid['stages'][5]['status'], 'HOLD')
         self.assertIn('ozon_price_floor_guard_missing', mid['stages'][5]['blockers'])
@@ -1380,17 +1671,14 @@ class M1TrialCockpitRealCommerceIntegrationTests(unittest.TestCase):
             'test',
         )
 
-        # ZERO DB WRITES PROOF while reading 7/7 READY_FOR_M1!
+        # ZERO DB WRITES PROOF while reading 7/7 READY_FOR_M1 (backed by real ComplianceVault)!
         ver_before, snap_before = _sqlite_snapshot(self.app)
         ready = cockpit.invoke(
             self.app,
             'commerce_m1_trial_cockpit_get',
-            {'market_id': 'ozon_ru', 'declared_certs': ['HS_CODE', 'RU_LABELING']},
+            {'market_id': 'ozon_ru'},
         )
-        ready_repeat = cockpit.M1TrialCockpit(self.app).get(
-            market_id='ozon_ru',
-            declared_certs=['HS_CODE', 'RU_LABELING'],
-        )
+        ready_repeat = cockpit.M1TrialCockpit(self.app).get(market_id='ozon_ru')
         ver_after, snap_after = _sqlite_snapshot(self.app)
         self.assertEqual(ver_before, ver_after)
         self.assertEqual(snap_before, snap_after)
@@ -1411,6 +1699,8 @@ class M1TrialCockpitRealCommerceIntegrationTests(unittest.TestCase):
             self.assertEqual(stage['blockers'], [])
             self.assertRegex(stage['evidence_sha256'] or '', r'^[a-f0-9]{64}$')
             self.assertIn(stage['nav_tab'], valid_tabs)
+        self.assertEqual(ready['stages'][2]['meta']['compliance_source'], 'compliance_vault')
+        self.assertEqual(ready['stages'][2]['meta']['compliance_vault_status'], 'PASS')
         self.assertEqual(ready['stages'][6]['meta']['reconciliation_mode'], 'live')
         self.assertTrue(ready['stages'][6]['meta']['live_verified'])
 
@@ -1418,14 +1708,28 @@ class M1TrialCockpitRealCommerceIntegrationTests(unittest.TestCase):
         self.assertNotIn(SYNTH_API_KEY, serialized)
         self.assertNotRegex(serialized, r'/[Uu]sers/[^/]+/')
 
+        # ComplianceVault unavailable or unreadable on real Commerce MUST fail closed (BLOCKED)
+        orig_vault = self.app.compliance_vault
+        try:
+            self.app.compliance_vault = None
+            no_vault = cockpit.evaluate_m1_cockpit(self.app, market_id='ozon_ru')
+            self.assertEqual(no_vault['overall_status'], 'BLOCKED')
+            self.assertEqual(no_vault['stages'][2]['status'], 'BLOCKED')
+            self.assertIn('compliance_vault_unavailable', no_vault['stages'][2]['blockers'])
+            self.assertEqual(no_vault['stages'][2]['meta']['compliance_vault_status'], 'UNAVAILABLE')
+        finally:
+            self.app.compliance_vault = orig_vault
+
+        with patch.object(self.app.compliance_vault, 'evaluate_gate', side_effect=RuntimeError('vault_db_locked')):
+            broken_vault = cockpit.evaluate_m1_cockpit(self.app, market_id='ozon_ru')
+            self.assertEqual(broken_vault['overall_status'], 'BLOCKED')
+            self.assertEqual(broken_vault['stages'][2]['status'], 'BLOCKED')
+            self.assertIn('compliance_vault_unavailable', broken_vault['stages'][2]['blockers'])
+
         # Tampering with live_snapshots finance_accruals MUST flip Stage 7 to BLOCKED
         with self.app.core.db() as db:
             db.execute("UPDATE live_snapshots SET payload='{}' WHERE kind='finance_accruals'")
-        tampered = cockpit.evaluate_m1_cockpit(
-            self.app,
-            market_id='ozon_ru',
-            declared_certs=['HS_CODE', 'RU_LABELING'],
-        )
+        tampered = cockpit.evaluate_m1_cockpit(self.app, market_id='ozon_ru')
         self.assertEqual(tampered['overall_status'], 'BLOCKED')
         self.assertEqual(tampered['stages'][6]['status'], 'BLOCKED')
         self.assertIn('accrual_snapshot_integrity_failed', tampered['stages'][6]['blockers'])

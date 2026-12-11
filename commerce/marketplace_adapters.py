@@ -29,7 +29,7 @@ import hmac
 import io
 import json
 import re
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from order_imports import CURRENCIES
@@ -578,6 +578,65 @@ def validate_readonly_request(
         'params': merged_params,
         'read_only': True,
         'external_execution_allowed': False,
+    }
+
+
+_PLATFORM_AUTH_HEADERS: dict[str, tuple[str, str | None]] = {
+    'amazon': ('x-amz-access-token', None),
+    'mercado': ('Authorization', 'Bearer'),
+    'tiktok': ('x-tts-access-token', None),
+}
+
+
+def prepare_authorized_readonly_request(
+    platform: str,
+    method: str,
+    url_or_path: str,
+    *,
+    token_provider: Callable[[], Mapping[str, Any] | str],
+    host: str | None = None,
+    params: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Validate a read-only marketplace request and attach a fresh OAuth header via `token_provider`.
+
+    Validates host/method/path allowlists BEFORE invoking `token_provider` so invalid or write
+    requests never trigger token refreshes. Intended for internal runtime HTTP callers only.
+    """
+    req = validate_readonly_request(platform, method, url_or_path, host=host, params=params)
+    if not callable(token_provider):
+        raise ValueError('oauth_token_provider_required')
+
+    grant = token_provider()
+    conn_id = None
+    expires_at = None
+    if isinstance(grant, Mapping):
+        grant_plat = grant.get('platform')
+        if grant_plat is not None and str(grant_plat).strip().lower() != req['platform']:
+            raise ValueError('oauth_platform_mismatch')
+        access_token = grant.get('access_token')
+        conn_id = grant.get('connection_id')
+        expires_at = grant.get('expires_at')
+    elif isinstance(grant, str):
+        access_token = grant
+    else:
+        raise ValueError('oauth_invalid_token_grant')
+
+    if (
+        not isinstance(access_token, str)
+        or not access_token.strip()
+        or len(access_token) > 4000
+        or _CONTROL_RE.search(access_token)
+    ):
+        raise ValueError('oauth_invalid_token_grant')
+
+    header_name, scheme = _PLATFORM_AUTH_HEADERS[req['platform']]
+    header_val = f'{scheme} {access_token.strip()}' if scheme else access_token.strip()
+    return {
+        **req,
+        'headers': {header_name: header_val},
+        'auth_attached': True,
+        'connection_id': conn_id,
+        'token_expires_at': expires_at,
     }
 
 

@@ -238,7 +238,7 @@ test('buildExportImportRequest enforces explicit confirmation, SHA-256, store_re
 test('platforms-page mounts GlobalMarketsPanel as a secondary sub-view preserving connections default', async () => {
   const platformsSrc = await readFile(new URL('../src/platforms-page.tsx', import.meta.url), 'utf8');
   assert.ok(platformsSrc.includes("import { GlobalMarketsPanel } from './global-markets-panel'"));
-  assert.ok(platformsSrc.includes("useState<'connections' | 'global-markets'>('connections')"));
+  assert.match(platformsSrc, /useState<[^>]*'connections'[^>]*'global-markets'[^>]*>\('connections'\)/);
   assert.ok(platformsSrc.includes('全球市场与合规试算'));
   assert.ok(platformsSrc.includes('<GlobalMarketsPanel'));
 });

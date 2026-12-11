@@ -50,6 +50,10 @@ from marketplace_settlement_import import (
     MarketplaceSettlementImporter,
     definitions as marketplace_settlement_import_definitions,
 )
+from compliance_vault import ComplianceVault, definitions as compliance_vault_definitions
+from platform_oauth import PlatformOAuthVault, definitions as platform_oauth_definitions
+from north_star_kpis import NorthStarScorecard, definitions as north_star_kpis_definitions
+from phase5_alerts import Phase5Alerts, definitions as phase5_alerts_definitions
 from layered_memory import LayeredMemory, definitions as memory_definitions
 from knowledge_ranking import ranked_notes
 from research import template as collection_template, validate as collection_check, export as collection_export, digest, canonical
@@ -339,6 +343,10 @@ TOOLS.extend(marketplace_adapters.definitions(schema, S))
 TOOLS.extend(companion_bridge_definitions(schema, S))
 TOOLS.extend(m1_trial_cockpit_definitions(schema, S))
 TOOLS.extend(marketplace_settlement_import_definitions(schema, S))
+TOOLS.extend(compliance_vault_definitions(schema, S))
+TOOLS.extend(platform_oauth_definitions(schema, S))
+TOOLS.extend(north_star_kpis_definitions(schema, S))
+TOOLS.extend(phase5_alerts_definitions(schema, S))
 
 
 class Commerce:
@@ -449,6 +457,10 @@ class Commerce:
         self.companion_bridge=ChromeCompanionBridge(self.core,self.state,saver=self.product_evidence.source_save)
         self.m1_cockpit=M1TrialCockpit(self)
         self.marketplace_settlement_import=MarketplaceSettlementImporter(self.core,self.settlement_reconciliation)
+        self.compliance_vault=ComplianceVault(self.core)
+        self.platform_oauth=PlatformOAuthVault(self.core,self.state)
+        self.north_star_kpis=NorthStarScorecard(self)
+        self.phase5_alerts=Phase5Alerts.from_service(self)
 
     def _feishu_handlers(self):
         return {
@@ -568,6 +580,10 @@ class Commerce:
         if name in ('commerce_companion_captures_list','commerce_companion_capture_get','commerce_companion_capture_import'):return self.companion_bridge.invoke(name,args)
         if name=='commerce_m1_trial_cockpit_get':return self.m1_cockpit.invoke(name,args)
         if name in ('commerce_marketplace_export_import','commerce_marketplace_export_history'):return self.marketplace_settlement_import.invoke(name,args)
+        if name in ('commerce_compliance_vault_get','commerce_compliance_vault_upsert','commerce_compliance_gate_evaluate','commerce_compliance_vault_expiring'):return self.compliance_vault.invoke(name,args)
+        if name=='commerce_platform_oauth_status':return self.platform_oauth.invoke(name,args)
+        if name=='commerce_north_star_scorecard_get':return self.north_star_kpis.invoke(name,args)
+        if name in ('commerce_phase5_alerts_preview','commerce_phase5_alerts_sync'):return self.phase5_alerts.invoke(name,args)
         if name=='commerce_ozon_accounts_list':return self.ozon_accounts.listing()
         if name=='commerce_ozon_account_status':return self.ozon_accounts.status(**args)
         if name in ('commerce_web_search','commerce_web_read'):return self.public_web.invoke(name,args)

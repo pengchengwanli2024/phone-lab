@@ -478,6 +478,35 @@ def _default_get_accrual_and_settlement(
     }
 
 
+def _default_evaluate_compliance_gate(
+    service: Any,
+    sku: str,
+    market_id: str,
+    *,
+    category: str,
+    fulfillment_mode: str,
+    entity_type: str | None,
+) -> dict[str, Any]:
+    """Read-only ComplianceVault gate check; fails closed when vault is missing or unreadable."""
+    vault = getattr(service, 'compliance_vault', None)
+    eval_fn = getattr(vault, 'evaluate_gate', None) if vault is not None else None
+    if not callable(eval_fn):
+        return {'available': False, 'error': 'compliance_vault_unavailable'}
+    try:
+        result = eval_fn(
+            sku,
+            market_id,
+            category=category,
+            fulfillment_mode=fulfillment_mode,
+            entity_type=entity_type,
+        )
+    except Exception:
+        return {'available': False, 'error': 'compliance_vault_unavailable'}
+    if not isinstance(result, dict) or result.get('status') not in ('PASS', 'BLOCKED'):
+        return {'available': False, 'error': 'compliance_vault_unavailable'}
+    return {**result, 'available': True}
+
+
 def _collect_skus(
     service: Any,
     case_id: str,
@@ -611,8 +640,9 @@ def _evaluate_stage_3(
     market_id: str,
     category: str,
     fulfillment_mode: str,
-    declared_certs: list[str] | None,
     entity_type: str | None,
+    primary_sku: str | None,
+    vault_gate: dict[str, Any] | None,
     case_platform: str | None = None,
     case_market: str | None = None,
 ) -> tuple[dict[str, Any], Decimal | None, str | None]:
@@ -620,34 +650,116 @@ def _evaluate_stage_3(
     nav_tab = 'operations' if market_id == 'ozon_ru' else 'platforms'
     profile = market_profiles.MARKETS[market_id]
 
-    effective_certs = declared_certs
-    if effective_certs is None and dossier:
-        scope_certs = ((dossier.get('case') or {}).get('scope') or {}).get('declared_certs')
-        if isinstance(scope_certs, list):
-            effective_certs = scope_certs
-
-    compliance = market_profiles.compliance_preflight(
+    baseline = market_profiles.compliance_preflight(
         market_id,
         category,
         fulfillment_mode,
-        declared_certs=effective_certs,
+        declared_certs=[],
         entity_type=entity_type,
     )
-    comp_status = compliance['status']
+    baseline_status = baseline['status']
+
+    # Evaluate authoritative Compliance Vault gate (fail-closed on unavailable / missing SKU / BLOCKED / expiring_soon)
+    vault_hard_blockers: list[str] = []
+    vault_hold_blockers: list[str] = []
+    vault_status = 'UNAVAILABLE'
+    preflight_status = baseline_status
+    missing_certs: list[str] = list(baseline['missing_certifications'])
+    active_certs: list[str] = []
+    expired_certs: list[dict[str, Any]] = []
+    revoked_certs: list[dict[str, Any]] = []
+    not_yet_effective_certs: list[dict[str, Any]] = []
+    expiring_soon: list[dict[str, Any]] = []
+    expiring_reasons: list[str] = []
+    vault_record_count = 0
+
+    if isinstance(vault_gate, dict) and vault_gate.get('available') is False:
+        vault_status = 'UNAVAILABLE'
+        err_code = str(vault_gate.get('error') or 'compliance_vault_unavailable')
+        vault_hard_blockers.append(err_code)
+    elif primary_sku is None:
+        vault_status = 'SKU_MISSING'
+        if baseline_status == 'STOP':
+            vault_hard_blockers.extend(baseline['blocking_reasons'] or ['compliance_preflight_stopped'])
+        if dossier is not None:
+            vault_hard_blockers.append('compliance_vault_sku_missing')
+    elif not isinstance(vault_gate, dict) or vault_gate.get('status') not in ('PASS', 'BLOCKED'):
+        vault_status = 'UNAVAILABLE'
+        err_code = str((vault_gate or {}).get('error') or 'compliance_vault_unavailable')
+        vault_hard_blockers.append(err_code)
+    else:
+        vault_status = str(vault_gate['status'])
+        preflight_status = str(vault_gate.get('preflight_status') or baseline_status)
+        missing_certs = list(vault_gate.get('missing_certs') or [])
+        active_certs = list(vault_gate.get('active_certs') or [])
+        expired_certs = list(vault_gate.get('expired_certs') or [])
+        revoked_certs = list(vault_gate.get('revoked_certs') or [])
+        not_yet_effective_certs = list(vault_gate.get('not_yet_effective_certs') or [])
+        expiring_soon = list(vault_gate.get('expiring_soon') or [])
+        expiring_reasons = list(vault_gate.get('expiring_reasons') or [])
+        vault_record_count = int(vault_gate.get('vault_record_count') or 0)
+        if expiring_soon and not expiring_reasons:
+            for item in expiring_soon:
+                ctype = str((item or {}).get('cert_type') or 'unknown')
+                days = (item or {}).get('days_remaining')
+                expiring_reasons.append(f'expiring_soon:{ctype}' if days is None else f'expiring_within_30d:{ctype}:{days}d')
+
+        if vault_status == 'BLOCKED':
+            reasons = list(vault_gate.get('blocking_reasons') or [])
+            vault_hard_blockers.extend(reasons or ['compliance_vault_blocked'])
+            if expiring_reasons:
+                vault_hold_blockers.extend(expiring_reasons)
+        elif preflight_status == 'STOP' or baseline_status == 'STOP':
+            preflight_status = 'STOP'
+            reasons = list(
+                vault_gate.get('blocking_reasons')
+                or baseline['blocking_reasons']
+                or ['compliance_preflight_stopped']
+            )
+            vault_hard_blockers.extend(reasons)
+            if expiring_reasons:
+                vault_hold_blockers.extend(expiring_reasons)
+        else:
+            if missing_certs:
+                vault_hard_blockers.extend(f'missing_cert:{c}' for c in missing_certs)
+            # PASS in vault, but expiring_soon MUST HOLD (warning, not pass!)
+            if expiring_reasons:
+                vault_hold_blockers.extend(expiring_reasons)
+            if preflight_status == 'HOLD':
+                vault_hold_blockers.append('compliance_entity_or_review_pending')
+
+    vault_meta = {
+        'compliance_source': 'compliance_vault',
+        'compliance_vault_status': vault_status,
+        'compliance_sku': primary_sku,
+        'compliance_status': preflight_status,
+        'missing_certifications': missing_certs,
+        'compliance_active_certs': active_certs,
+        'compliance_expired_certs': expired_certs,
+        'compliance_revoked_certs': revoked_certs,
+        'compliance_not_yet_effective_certs': not_yet_effective_certs,
+        'compliance_expiring_soon': expiring_soon,
+        'compliance_expiring_reasons': expiring_reasons,
+        'compliance_vault_record_count': vault_record_count,
+    }
 
     if not dossier:
-        if comp_status == 'STOP':
+        if vault_hard_blockers:
+            detail_msg = (
+                '合规证照库不可用，已按失败关闭原则阻断合规预检。'
+                if vault_status == 'UNAVAILABLE'
+                else f'合规证照库门禁阻断（{vault_status}）：{", ".join(vault_hard_blockers)}。'
+            )
             return (
-                _stage_row(sid, order, title, 'BLOCKED',
-                           f'市场合规预检阻断（STOP）：{", ".join(compliance["blocking_reasons"])}。',
-                           list(compliance['blocking_reasons']), nav_tab,
-                           meta={'compliance_status': comp_status, 'market_id': market_id}),
+                _stage_row(sid, order, title, 'BLOCKED', detail_msg,
+                           vault_hard_blockers + vault_hold_blockers, nav_tab,
+                           meta={'market_id': market_id, 'fulfillment_mode': fulfillment_mode, **vault_meta}),
                 None, None,
             )
         return (
-            _stage_row(sid, order, title, 'NOT_STARTED', '尚未完成单件单位经济测算与合规预检。',
-                       ['economics_not_calculated', *(f'missing_cert:{c}' for c in compliance['missing_certifications'])],
-                       nav_tab, meta={'compliance_status': comp_status, 'market_id': market_id}),
+            _stage_row(sid, order, title, 'NOT_STARTED', '尚未完成单件单位经济测算与合规证照核验。',
+                       ['economics_not_calculated', *(['compliance_vault_sku_missing'] if primary_sku is None else []), *vault_hold_blockers],
+                       nav_tab, meta={'market_id': market_id, 'fulfillment_mode': fulfillment_mode, **vault_meta}),
             None, None,
         )
 
@@ -671,12 +783,8 @@ def _evaluate_stage_3(
     elif case_market and case_market not in profile['countries']:
         hard_blockers.append(f'market_scope_mismatch:{case_market}_vs_{market_id}')
 
-    if comp_status == 'STOP':
-        hard_blockers.extend(compliance['blocking_reasons'] or ['compliance_preflight_stopped'])
-    elif comp_status == 'HOLD':
-        hold_blockers.extend(f'missing_cert:{c}' for c in compliance['missing_certifications'])
-        if not compliance['missing_certifications']:
-            hold_blockers.append('compliance_entity_or_review_pending')
+    hard_blockers.extend(vault_hard_blockers)
+    hold_blockers.extend(vault_hold_blockers)
 
     if econ_status != 'CALCULATED':
         hold_blockers.append('unit_economics_not_calculated')
@@ -704,35 +812,43 @@ def _evaluate_stage_3(
         'net_contribution': None if contribution is None else format(contribution, 'f'),
         'currency': floor_currency,
         'minimum_price_floor': None if floor_price is None else format(floor_price, 'f'),
-        'compliance_status': comp_status,
-        'missing_certifications': compliance['missing_certifications'],
+        **vault_meta,
     }
 
     if hard_blockers:
+        if vault_status == 'UNAVAILABLE':
+            blk_msg = '合规证照库不可用，已按失败关闭原则阻断放行。'
+        elif vault_hard_blockers:
+            blk_msg = '合规证照库门禁阻断（缺证、已过期、已吊销或禁售类目）或单位经济不达标。'
+        else:
+            blk_msg = '单件净贡献为负、售价低于底价或商品范围与目标市场不匹配。'
         return (
-            _stage_row(sid, order, title, 'BLOCKED',
-                       '单件净贡献为负、售价低于底价或合规预检触发 STOP 阻断。',
+            _stage_row(sid, order, title, 'BLOCKED', blk_msg,
                        hard_blockers + hold_blockers, nav_tab, source_sha, meta),
             floor_price, floor_currency,
         )
-    if econ_status != 'CALCULATED' and not effective_certs and not (dossier.get('cost_checkpoint') or {}).get('revision'):
+    if econ_status != 'CALCULATED' and vault_record_count == 0 and not (dossier.get('cost_checkpoint') or {}).get('revision'):
         return (
             _stage_row(sid, order, title, 'NOT_STARTED',
-                       '尚未提交单件成本测算与市场合规证照声明。',
+                       '尚未提交单件成本测算与目标市场合规证照记录。',
                        hold_blockers, nav_tab, source_sha, meta),
             floor_price, floor_currency,
         )
     if hold_blockers:
+        hold_msg = (
+            '合规证照存在 30 天内即将到期预警，须续期核验后再放行。'
+            if expiring_reasons and econ_status == 'CALCULATED' and cost_handoff_current and not econ_stale
+            else '成本测算、试销依据或合规证照续期预警尚待处理。'
+        )
         return (
-            _stage_row(sid, order, title, 'HOLD',
-                       '成本测算、试销依据或目标市场合规证照尚未全部就绪。',
+            _stage_row(sid, order, title, 'HOLD', hold_msg,
                        hold_blockers, nav_tab, source_sha, meta),
             floor_price, floor_currency,
         )
     return (
         _stage_row(
             sid, order, title, 'READY',
-            f'单件净贡献为正（{format(contribution, "f")} {floor_currency or ""}）且 {market_id} 合规预检 READY。'.strip(),
+            f'单件净贡献为正（{format(contribution, "f")} {floor_currency or ""}）且 {market_id} 合规证照库（SKU {primary_sku}）门禁 PASS。'.strip(),
             [], nav_tab, source_sha, meta,
         ),
         floor_price, floor_currency,
@@ -1149,6 +1265,16 @@ def evaluate_m1_cockpit(
     get_accrual_settlement_fn = r.get('get_accrual_and_settlement') or (
         lambda plat, sref, mkt, synth: _default_get_accrual_and_settlement(service, plat, sref, mkt, synth)
     )
+    eval_compliance_gate_fn = r.get('evaluate_compliance_gate') or (
+        lambda sku_val, market_val, *, category, fulfillment_mode, entity_type: _default_evaluate_compliance_gate(
+            service,
+            sku_val,
+            market_val,
+            category=category,
+            fulfillment_mode=fulfillment_mode,
+            entity_type=entity_type,
+        )
+    )
 
     candidates = list(list_cases_fn() or [])
     target_platform = profile['platform']
@@ -1235,21 +1361,41 @@ def evaluate_m1_cockpit(
 
     stage_1 = _evaluate_stage_1(dossier)
     stage_2 = _evaluate_stage_2(dossier)
-    stage_3, floor_price, floor_currency = _evaluate_stage_3(
-        dossier,
-        market_id=mid,
-        category=cat,
-        fulfillment_mode=mode,
-        declared_certs=declared_certs,
-        entity_type=entity_type,
-        case_platform=sel_platform,
-        case_market=sel_market,
-    )
     owner_review = get_owner_review_fn(sel_id, sel_platform, sel_store_ref, sel_market)
     stage_4 = _evaluate_stage_4(owner_review)
     submission = get_listing_submission_fn(sel_id, sel_platform, sel_store_ref, sel_market)
     stage_5 = _evaluate_stage_5(submission, platform=sel_platform)
     skus = _collect_skus(service, sel_id, dossier, submission)
+    primary_sku = skus[0] if skus else None
+    vault_wired = ('evaluate_compliance_gate' in r) or callable(
+        getattr(getattr(service, 'compliance_vault', None), 'evaluate_gate', None)
+    )
+    if not vault_wired:
+        vault_gate = {'available': False, 'error': 'compliance_vault_unavailable'}
+    elif primary_sku is not None:
+        try:
+            vault_gate = eval_compliance_gate_fn(
+                primary_sku,
+                mid,
+                category=cat,
+                fulfillment_mode=mode,
+                entity_type=entity_type,
+            )
+        except Exception:
+            vault_gate = {'available': False, 'error': 'compliance_vault_unavailable'}
+    else:
+        vault_gate = None
+    stage_3, floor_price, floor_currency = _evaluate_stage_3(
+        dossier,
+        market_id=mid,
+        category=cat,
+        fulfillment_mode=mode,
+        entity_type=entity_type,
+        primary_sku=primary_sku,
+        vault_gate=vault_gate,
+        case_platform=sel_platform,
+        case_market=sel_market,
+    )
     guards = list(get_price_guards_fn(skus) or [])
     stage_6 = _evaluate_stage_6(
         guards, platform=sel_platform, has_sku=bool(skus),
