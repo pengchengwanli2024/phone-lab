@@ -86,6 +86,7 @@ class Gates(unittest.TestCase):
                 bridge = PhoneBridge()
                 bridge._control = object()
                 bridge._probe_size = lambda: (1080, 2256)
+                bridge._adb = lambda: '/synthetic/adb'
                 try:
                     bridge.input({'action': 'tap', 'x': 0.5, 'y': 0.5})
                     command = run.call_args.args[0]

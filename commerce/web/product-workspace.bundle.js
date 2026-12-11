@@ -2460,7 +2460,7 @@ window.CommerceProductCreativeLinks=({api,repaint,getBinding,onOpen,formatProjec
     }
     async function performWrite(op,args){
       const caseId=s.caseId,e=s.edit;s.busy=true;s.error='';e.submitted={op,args:clone(args)};repaint();
-      try{await api(op,args);if(caseId!==s.caseId)return;s.edit=null;onDirty(false);s.notice='已保存当前商品的新版本。';await enter(caseId,{force:true});}
+      try{await api(op,args);if(caseId!==s.caseId)return;s.edit=null;onDirty(false);await enter(caseId,{force:true});if(caseId!==s.caseId)return;s.notice='已保存当前商品的新版本。';}
       catch(error){if(caseId!==s.caseId)return;s.error=codeMessage(error);if(/^evidence_|^invalid_/.test(error.message||''))e.submitted=null;}
       finally{if(caseId===s.caseId){s.busy=false;onDirty(dirty());repaint();}}
     }
@@ -2485,7 +2485,7 @@ window.CommerceProductCreativeLinks=({api,repaint,getBinding,onOpen,formatProjec
     async function reconcile(){
       const e=s.edit;if(!e?.submitted||s.busy)return;
       s.busy=true;repaint();const caseId=s.caseId;
-      try{const r=await api('commerce_product_evidence_operation_get',{case_id:s.caseId,idempotency_key:e.key});if(caseId!==s.caseId)return;if(r.status==='saved'){s.edit=null;onDirty(false);s.notice='已核对原保存回执。';await enter(s.caseId,{force:true});}else{s.notice='尚未查到回执，可使用原请求安全重试。';}}
+      try{const r=await api('commerce_product_evidence_operation_get',{case_id:s.caseId,idempotency_key:e.key});if(caseId!==s.caseId)return;if(r.status==='saved'){s.edit=null;onDirty(false);await enter(s.caseId,{force:true});if(caseId!==s.caseId)return;s.notice='已核对原保存回执。';}else{s.notice='尚未查到回执，可使用原请求安全重试。';}}
       catch(error){if(caseId===s.caseId)s.error=codeMessage(error);}
       finally{if(caseId===s.caseId){s.busy=false;onDirty(dirty());repaint();}}
     }
@@ -2604,7 +2604,7 @@ window.CommerceProductCreativeLinks=({api,repaint,getBinding,onOpen,formatProjec
       if(name==='image-remove'&&s.edit?.kind==='source'&&!s.edit.submitted){s.edit.payload.images.splice(Number(target.dataset.index),1);changed(true);return;}
       if(name==='image-capture'){
         const row=sourceById(target.dataset.entry);if(!row||s.busy||dirty())return;const caseId=s.caseId;s.busy=true;s.error='';repaint();
-        try{await api('commerce_product_evidence_image_capture',{case_id:s.caseId,entry_id:row.id,expected_entry_sha256:row.sha256,index:Number(target.dataset.index),actor:s.actor});if(caseId===s.caseId){s.notice='已留存原图，来源形成新版本。';await enter(s.caseId,{force:true});}}
+        try{await api('commerce_product_evidence_image_capture',{case_id:s.caseId,entry_id:row.id,expected_entry_sha256:row.sha256,index:Number(target.dataset.index),actor:s.actor});if(caseId===s.caseId){await enter(s.caseId,{force:true});if(caseId===s.caseId)s.notice='已留存原图，来源形成新版本。';}}
         catch(error){if(caseId===s.caseId)s.error=codeMessage(error);}finally{if(caseId===s.caseId){s.busy=false;onDirty(dirty());repaint();}}return;
       }
       if(name==='export'){const blob=URL.createObjectURL(new Blob([JSON.stringify(s.data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=blob;a.download='product-evidence-'+s.caseId+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(blob),1000);return;}

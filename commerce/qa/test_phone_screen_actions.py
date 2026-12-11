@@ -38,6 +38,7 @@ class ScreenActions(unittest.TestCase):
         self.bridge = PhoneBridge()
         self.addCleanup(self.bridge.stop)
         self.bridge._probe_size = lambda: (1080, 2400)
+        self.bridge._adb = lambda: '/synthetic/adb'
 
     def taps(self):
         return [c for c in self.calls if 'swipe' in c]

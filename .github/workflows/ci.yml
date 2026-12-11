@@ -42,7 +42,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
-          .venv/bin/python -m pip install -r commerce/requirements.txt
+          .venv/bin/python -m pip install -r commerce/requirements.txt parsel==1.12.1
 
       - name: Install locked Node dependencies
         run: |
