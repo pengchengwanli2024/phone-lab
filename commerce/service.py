@@ -42,6 +42,9 @@ from ozon_finance_guard import (
 )
 from optional_plugins import OptionalPluginRegistry, definitions as optional_plugins_definitions
 from feishu_longconn import FeishuLongConn, definitions as feishu_longconn_definitions
+import market_profiles
+import marketplace_adapters
+from chrome_companion_bridge import ChromeCompanionBridge, definitions as companion_bridge_definitions
 from layered_memory import LayeredMemory, definitions as memory_definitions
 from knowledge_ranking import ranked_notes
 from research import template as collection_template, validate as collection_check, export as collection_export, digest, canonical
@@ -326,6 +329,9 @@ TOOLS.extend(backup_definitions(schema, S))
 TOOLS.extend(message_delivery_definitions(schema, S))
 TOOLS.extend(optional_plugins_definitions(schema, S))
 TOOLS.extend(feishu_longconn_definitions(schema, S))
+TOOLS.extend(market_profiles.definitions(schema, S))
+TOOLS.extend(marketplace_adapters.definitions(schema, S))
+TOOLS.extend(companion_bridge_definitions(schema, S))
 
 
 class Commerce:
@@ -433,6 +439,7 @@ class Commerce:
         self.tool_discovery=ToolDiscovery(self)
         self.optional_plugins=OptionalPluginRegistry(self.state)
         self.feishu_longconn=FeishuLongConn(self.core,self.state,handlers=self._feishu_handlers())
+        self.companion_bridge=ChromeCompanionBridge(self.core,self.state,saver=self.product_evidence.source_save)
 
     def _feishu_handlers(self):
         return {
@@ -547,6 +554,9 @@ class Commerce:
         with self.core.db() as c:c.execute('INSERT OR REPLACE INTO clients VALUES (?,?)',(client,now()))
         if name in ('commerce_optional_plugins_status','commerce_optional_plugins_set'):return self.optional_plugins.invoke(name,args)
         if name in ('commerce_feishu_longconn_status','commerce_feishu_longconn_events','commerce_feishu_longconn_card_preview','commerce_feishu_longconn_toggle'):return self.feishu_longconn.invoke(name,args)
+        if name in ('commerce_market_profiles_list','commerce_market_compliance_check','commerce_market_unit_economics'):return market_profiles.invoke(name,args)
+        if name in ('commerce_marketplace_adapters_status','commerce_marketplace_export_preview','commerce_marketplace_order_normalize'):return marketplace_adapters.invoke(name,args)
+        if name in ('commerce_companion_captures_list','commerce_companion_capture_get','commerce_companion_capture_import'):return self.companion_bridge.invoke(name,args)
         if name=='commerce_ozon_accounts_list':return self.ozon_accounts.listing()
         if name=='commerce_ozon_account_status':return self.ozon_accounts.status(**args)
         if name in ('commerce_web_search','commerce_web_read'):return self.public_web.invoke(name,args)

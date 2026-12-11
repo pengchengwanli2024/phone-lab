@@ -99,7 +99,7 @@
     "web/social-ui.js": "03352be3da471c3c60c4fbe0098343d324257d04ecfb924f296cd6cc9c6262e0",
     "web/sourcing-ui.js": "58a5c1df9acd9247d9adec1b689d2b935d7b4b0e520aab70bb17f4dfbc175668",
     "web/style.css": "ce72fc8b12b8b008313f097fdb12d7f56734b16327363c820755f55b01f39046",
-    "web/workbench.html": "00195f546d5ad7bb02d855f1f6d591d1152ee4fbd7d23f46d083a099a43f8714",
+    "web/workbench.html": "a87f212d8de20589bc7a636e9612e4281a2149c2bbf7c068a7f12429ab0fa027",
     "web/workspace-ui.css": "9f6c3c669f1c285994981f10fdb82341f5c4036c2f5f78841bc8ef0533b5d834",
     "web/workspace-ui.js": "ee8c002d88e4f6868b732d6cd445b9c58886d87817b26085ff37adbb6a52dc9e",
     "workbench/build.mjs": "68b4ef7e7a012c20f2592e578c74ec4bda29b6014b40304a33648053970b6b58",
@@ -135,6 +135,7 @@
     "workbench/src/capability-history-state.ts": "98947efc8c1f2844768fff69a251e6056eca96db4626a17e13f49857e39fdcae",
     "workbench/src/capability-history.tsx": "925c7efccb73439175c5e990d9c73c6f25bc4b7da2dea188ab27f10287386859",
     "workbench/src/catalog-browser.tsx": "9fc3676b020af98f0f346818b9e946cdd86efb2b514c366469e62f2d5fb25500",
+    "workbench/src/companion-inbox-panel.tsx": "a02d526c0799126b6e4612bf98c729f1a257add0ab14fb6fc547cb3461949994",
     "workbench/src/connections-page.tsx": "dcf31a099b9ac715fa0f07592175de807164cf2b88380820f47ec5cd33002409",
     "workbench/src/copilot-scope.ts": "3b4f4c85305d32c81c933bf8a216cc5a7d60759fc3952883695adf972eaaf885",
     "workbench/src/cost-contract.ts": "4c62378901cd72a4b9c492a6a7733e2dbb74a8504f3a67daef7c6b9b351213b2",
@@ -154,6 +155,7 @@
     "workbench/src/followup-state.ts": "d90ae3fba2d51107c9bebd51929b8a9704ed7b4bf7976964c500c54b5a9e1353",
     "workbench/src/followups.tsx": "3606ec6b68ef1e6b8c91c96ab6bc933605e2add1a5361f7dbad09370d8339b53",
     "workbench/src/fulfillment-ledger.tsx": "8da6a3004e25e76a96e20abf55e663c2b2f8df8fb129f130fcd496c490900bd3",
+    "workbench/src/global-markets-panel.tsx": "08a955d8edf0623faf14268ca7c4c174b55a7212af626cfb25db7589c9a3bcef",
     "workbench/src/goal-trace.tsx": "415be453c67771d01205b4660815d6ba77b73fcded6f18de9312ba36eb0fdaeb",
     "workbench/src/hub-subtabs.tsx": "e6924af56ef92f9a87c4f1651cda7ba806ae0bf4d7c1bff1c75a6e83493fac9b",
     "workbench/src/improvement-candidates-state.ts": "6150e3d131e286dfea05ed60038ed54e217f5916cc0a3d0fe1d76738f65976c0",
@@ -235,7 +237,7 @@
     "workbench/src/pipeline-board-state.ts": "4b6feab0ea11ae551c0acf3ef8f00e6121a3e922fb6ce740b9218c3ed0717e0a",
     "workbench/src/pipeline-board.css": "bed65e6fed78dfc5fd3b7b7c1454a60a4903f3e2b97a65eff0221f64dd3a1fc0",
     "workbench/src/pipeline-board.tsx": "4ba18d6a4a1b675e7330ace2edcdc3a7dfd769974c9e548946b9b92a5d07c17e",
-    "workbench/src/platforms-page.tsx": "be4d600e100d203c04d8a8ea8b8b1e5073f9879bcf8fe3187d34a2acaf8d4a11",
+    "workbench/src/platforms-page.tsx": "1da450dc17dac1b93be8c8146177d294b502d48fad9f7894f0b7779b7ed07a1f",
     "workbench/src/product-cost-scenarios.tsx": "e3474bbdfb4507502752983a186228d69d581e66cdfc588f779acd51e1860d33",
     "workbench/src/product-identity-status.ts": "7f7e8b658077f8a8f02821d0e99e4c6761a6a46d0ef4eb06c2b9f35889a9ab28",
     "workbench/src/product-label.ts": "bcb2c589cf4c90e85a412dd667599b3339104e8e6fd4d36cc70e43ff7b7dd6f4",
@@ -243,7 +245,7 @@
     "workbench/src/products-page.tsx": "b3ac56e23bfb11da31e8e1f7dd2e47c69a2e785989e70726a6de7af6ec28ddde",
     "workbench/src/release-page.tsx": "a47128963b042086f9b8a4e2d2411091ac1305bf53826fd3940aa44c59a5c8a9",
     "workbench/src/research-details.tsx": "1888a6d1c151ede51becdd0770b7787b5c5a7a7b10bf332c9d5d696d3889e3a8",
-    "workbench/src/research-page.tsx": "2ba8906a7660a5f7f4471b32e275ebb9b7e5d0821cfbf455a6b5ce2dab8ef918",
+    "workbench/src/research-page.tsx": "27a9522a37c17e5097b0c2a7b43db08d0b7515c86ba5216aa4aba5db8be76fa6",
     "workbench/src/research-types.ts": "8d0a20112216314956b818b3c934d27caeb4564c595c584680a02cbf89aa820f",
     "workbench/src/restock-page.tsx": "7aa99d40faa24615e7f7304f72ed9d07179f96205f945cbc11932a401b225271",
     "workbench/src/routing-page.tsx": "d2d6494a9d31a2b0773ea4efe18d74c44bec14b604090f0c4b4a8f273b95bba4",
@@ -282,7 +284,7 @@
     "workbench/tsconfig.json": "16df545399b464afd3b7bdb20f6b0762372d0df41769ba9ee4b7ddff9c4e0a83"
   },
   "outputs": {
-    "web/workbench.bundle.js": "8b014142154ac37b7f4384b7d06a5baf13243dbb581ce9d9b6c72464c21b9eaf",
+    "web/workbench.bundle.js": "f84c6c368f63946789ec1820c72f37b6baedb7c63b0b2cf88b71eb072e87e5f0",
     "web/workbench.bundle.css": "1b148472f4e44ca92c7c13ef209da7a5fcc4b4f46c009216e64c6f44f4e3e468"
   }
 }

@@ -26,11 +26,14 @@ TOOLSET_PREFIXES = {
         'commerce_status', 'commerce_dashboard', 'commerce_orders_list', 'commerce_products_list',
         'commerce_live_', 'commerce_ops_', 'commerce_operating_control_', 'commerce_operating_loop_',
         'commerce_ozon_price_guard_', 'commerce_order_fulfillment_', 'commerce_fulfillment_',
+        'commerce_marketplace_adapters_status', 'commerce_marketplace_order_normalize',
     ),
     'sourcing': (
         'commerce_status', 'commerce_object_search', 'commerce_workspace_', 'commerce_product_evidence_',
         'commerce_ozon_selection_preflight', 'commerce_ozon_dual_economics', 'commerce_ozon_search_terms_',
         'commerce_unit_economics', 'commerce_cost_scenarios_', 'commerce_decision_check',
+        'commerce_market_profiles_', 'commerce_market_compliance_', 'commerce_market_unit_economics',
+        'commerce_companion_',
     ),
     'listing': (
         'commerce_status', 'commerce_object_search', 'commerce_listing_', 'commerce_owner_review_',
@@ -40,6 +43,7 @@ TOOLSET_PREFIXES = {
         'commerce_status', 'commerce_ozon_accrual_sync', 'commerce_settlement_', 'commerce_usage_',
         'commerce_operating_budget_', 'commerce_unit_economics', 'commerce_restock_plan',
         'commerce_order_import_', 'commerce_ozon_price_guard_read',
+        'commerce_market_unit_economics', 'commerce_marketplace_export_preview',
     ),
     'system': (
         'commerce_status', 'commerce_operating_health_', 'commerce_acceptance_', 'commerce_backup_',

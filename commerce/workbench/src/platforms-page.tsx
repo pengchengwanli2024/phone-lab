@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { callTool, errorMessage } from './api';
+import { GlobalMarketsPanel } from './global-markets-panel';
 import { Badge, Button, Dialog, Empty, ErrorNotice, Panel } from './ui';
 
 type StoreEntry = {
@@ -144,6 +145,7 @@ export function PlatformsPage({ onNavigate }: { onNavigate: (tab: string) => voi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmRead, setConfirmRead] = useState<{ store: StoreEntry; resource: string; days: number; key: string } | null>(null);
+  const [subView, setSubView] = useState<'connections' | 'global-markets'>('connections');
 
   const metaGenRef = useRef(0);
   const snapGenRef = useRef(0);
@@ -370,6 +372,14 @@ export function PlatformsPage({ onNavigate }: { onNavigate: (tab: string) => voi
         </div>
       </div>
 
+      <div className="r-tabs" role="group" aria-label="平台数据视图">
+        <Button aria-pressed={subView === 'connections'} onClick={() => setSubView('connections')}>多平台连接与账号</Button>
+        <Button aria-pressed={subView === 'global-markets'} onClick={() => setSubView('global-markets')}>全球市场与合规试算</Button>
+      </div>
+
+      {subView === 'global-markets' ? (
+        <GlobalMarketsPanel active={subView === 'global-markets'} embedded />
+      ) : <>
       <Panel title="添加并绑定店铺">
         <p className="muted">先选择平台，再在本机私有向导中填写授权、命名店铺并核对范围。可以分别保存多个店铺。</p>
         <div className="adoption-actions">
@@ -587,6 +597,7 @@ export function PlatformsPage({ onNavigate }: { onNavigate: (tab: string) => voi
           </div>
         </Dialog>
       )}
+      </>}
     </div>
   );
 }

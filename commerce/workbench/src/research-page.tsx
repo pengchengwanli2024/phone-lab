@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, errorText, newKey } from './api';
+import { CompanionInboxPanel, type CompanionCaseOption } from './companion-inbox-panel';
 import { Badge, Button, Dialog, Empty, ErrorNotice, Panel } from './ui';
 
 interface FieldSpec { key: string; label: string; required: boolean; translatable: boolean; }
@@ -71,6 +72,9 @@ export function ResearchPage({ active = true }: { active?: boolean }) {
   const [bindingId, setBindingId] = useState('');
   const [bindingCtx, setBindingCtx] = useState<Record<string, unknown> | null>(null);
   const [restore, setRestore] = useState<{ saved: DraftData; rev: number; platform: string; caseId: string } | null>(null);
+  const [subView, setSubView] = useState<'checklist' | 'companion'>('checklist');
+  const [workspaceCases, setWorkspaceCases] = useState<CompanionCaseOption[] | undefined>(undefined);
+  const workspaceCasesRev = useRef(0);
 
   const drafts = useRef<Record<string, CollectionRecord>>({});
   const loadRev = useRef(0), editRev = useRef(0), restoreRev = useRef(0), bindRev = useRef(0);
@@ -95,6 +99,20 @@ export function ResearchPage({ active = true }: { active?: boolean }) {
     finally { if (live.current && rev === loadRev.current) setLoading(false); }
   }
   useEffect(() => { if (active && !spec) void loadTemplate(platform); }, [active]);
+  useEffect(() => {
+    if (!active || subView !== 'companion') return;
+    const rev = ++workspaceCasesRev.current;
+    void api<{ items?: { id: string; name?: string; platform?: string; market?: string }[] }>('commerce_workspace_list')
+      .then(res => {
+        if (!live.current || rev !== workspaceCasesRev.current) return;
+        const mapped = (res.items || []).map(item => ({
+          id: item.id,
+          label: [item.name || item.id.slice(0, 8), item.platform, item.market].filter(Boolean).join(' · '),
+        }));
+        if (mapped.length) setWorkspaceCases(mapped);
+      })
+      .catch(() => { /* CompanionInboxPanel falls back to commerce_agent_cases or manual case_id */ });
+  }, [active, subView]);
 
   const produce = <T,>(tool: string, args: Record<string, unknown>, sourceRecord?: CollectionRecord) =>
     bindingCtx ? api<T>('commerce_organization_exchange_produce', { context: bindingCtx, source_tool: tool, source_arguments: args, ...(sourceRecord ? { source_record: sourceRecord } : {}) }) : api<T>(tool, args);
@@ -248,10 +266,23 @@ export function ResearchPage({ active = true }: { active?: boolean }) {
       <div className="r-page-heading">
         <div><h1>研究资料</h1><p>原文＋中文＋来源证据；译文默认待校对。</p></div>
         <div className="r-actions">
-          <Button disabled={busy || !record} onClick={() => void saveDraft()}>保存草稿</Button>
-          <Button disabled={busy} onClick={() => void requestRestore()}>恢复草稿</Button>
+          {subView === 'checklist' && <>
+            <Button disabled={busy || !record} onClick={() => void saveDraft()}>保存草稿</Button>
+            <Button disabled={busy} onClick={() => void requestRestore()}>恢复草稿</Button>
+          </>}
         </div>
       </div>
+      <div className="r-tabs" role="group" aria-label="研究资料视图">
+        <Button aria-pressed={subView === 'checklist'} onClick={() => setSubView('checklist')}>多平台调研清单</Button>
+        <Button aria-pressed={subView === 'companion'} onClick={() => setSubView('companion')}>Chrome 伴侣采品收件箱</Button>
+      </div>
+      {subView === 'companion' ? (
+        <CompanionInboxPanel
+          active={active && subView === 'companion'}
+          caseId={bindingId}
+          cases={workspaceCases}
+        />
+      ) : <>
       <ErrorNotice>{error}</ErrorNotice>
       {notice && <div className="alert" role="status">{notice}</div>}
 
@@ -335,6 +366,7 @@ export function ResearchPage({ active = true }: { active?: boolean }) {
           <div className="r-actions"><Button primary disabled={busy} onClick={() => void applyRestore()}>确认恢复</Button><Button onClick={() => setRestore(null)}>取消</Button></div>
         </Dialog>
       )}
+      </>}
     </div>
   );
 }
