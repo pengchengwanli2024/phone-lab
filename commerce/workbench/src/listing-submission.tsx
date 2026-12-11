@@ -29,8 +29,9 @@ const failure=(e:unknown)=>{
 };
 export function ListingSubmission({requestId,requestSha,eventSha,active,dirty,busy,onChanged,onPlatform}:{requestId:string;requestSha:string;eventSha:string;active:boolean;dirty:boolean;busy:boolean;onChanged:()=>void;onPlatform?:()=>void}){
  const [data,setData]=useState<View|null>(null),[selected,setSelected]=useState(''),[working,setWorking]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[operator,setOperator]=useState(''),[confirmed,setConfirmed]=useState(false),[uncertain,setUncertain]=useState(false),[resolutionSource,setResolutionSource]=useState(''),[resolutionNote,setResolutionNote]=useState(''),[resolutionConfirmed,setResolutionConfirmed]=useState(false);
- const epoch=useRef(0),writing=useRef(false);
+ const epoch=useRef(0),downloadEpoch=useRef(0),mounted=useRef(true),writing=useRef(false);
  const [downloading,setDownloading]=useState(false),downloadPending=useRef(false);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  async function load(id=selected){const seq=++epoch.current;try{const v=await api<View>('commerce_listing_submission_get',{request_id:requestId,...(id?{plan_id:id}:{})});if(seq!==epoch.current)return;setData(v);setConfirmed(false);setResolutionConfirmed(false);setUncertain(false);}catch(e){if(seq===epoch.current){setError(failure(e));setConfirmed(false);setUncertain(true);}}}
  useEffect(()=>{if(active)void load();return()=>{epoch.current++;};},[requestId,requestSha,eventSha,active,selected]);
  useEffect(()=>{if(!active||data?.worker?.status!=='running')return;const t=setTimeout(()=>void load(),600);return()=>clearTimeout(t);},[active,data]);
@@ -43,25 +44,26 @@ export function ListingSubmission({requestId,requestSha,eventSha,active,dirty,bu
   finally{writing.current=false;setWorking(false);}
  }
  const plan=data?.plan,locked=working||busy||dirty||data?.worker?.status==='running';
+ useEffect(()=>()=>{downloadEpoch.current++;},[requestId,requestSha,active,selected,plan?.id,plan?.sha256,plan?.event_sha256]);
  const cg=data?.compliance_gate||null;
  const {cgBlocked,cgExpiring,showNonComplianceBlocked,unavailable,fallbackCode}=describeComplianceGateBanner(cg,data?.blocked_reason);
  const resolutionReady=data?.resolution_evidence_ready??Boolean(data?.import_readback_confirmed&&data?.before?.fresh);
  async function downloadResolution(){
   if(!plan?.state.completion_evidence||downloadPending.current)return;
-  const seq=epoch.current;
+  const seq=downloadEpoch.current;
   downloadPending.current=true;setDownloading(true);setError('');
   try{
    const file=await api<{filename:string;content:string}>('commerce_listing_submission_resolution_export',
     {plan_id:plan.id,expected_event_sha256:plan.event_sha256});
-   if(seq!==epoch.current)return;
+   if(!mounted.current||seq!==downloadEpoch.current)return;
    const receipt=JSON.parse(file.content);
    if(receipt.schema!=='commerce-private-listing-owner-resolution-v1'||receipt.request?.sha256!==requestSha||
      receipt.plan?.sha256!==plan.sha256||receipt.owner_declaration?.event_sha256!==plan.event_sha256){
     throw new Error('listing_submission_integrity');
    }
    downloadListingDocument(file,'application/json;charset=utf-8');
-  }catch(e){if(seq===epoch.current)setError(failure(e));}
-  finally{downloadPending.current=false;setDownloading(false);}
+  }catch(e){if(mounted.current&&seq===downloadEpoch.current)setError(failure(e));}
+  finally{downloadPending.current=false;if(mounted.current)setDownloading(false);}
  }
  return <section className="r-submission" aria-label="单商品整卡提交"><header className="r-page-heading"><h3>单商品整卡导入 / 更新</h3><Button disabled={working} onClick={()=>void load()}>读取整卡提交状态</Button></header>
   <p className="r-footnote">此操作会修改 Ozon 商品资料、价格和标准图片。库存、发货、广告和消息分别处理；平台受理不等于审核通过或可售。</p><ErrorNotice>{error}</ErrorNotice>{notice&&<p role="status">{notice}</p>}

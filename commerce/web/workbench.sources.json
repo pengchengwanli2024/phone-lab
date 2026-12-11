@@ -183,7 +183,7 @@
     "workbench/src/listing-release-history.tsx": "d9d82f862542e5222cafcb33324bee6e03de95d0a19700ec1f77550b9d917730",
     "workbench/src/listing-release.tsx": "5fe27c16f08623ea1749bb966bda518dead0ba18a977c9c80a1c97e8e378614c",
     "workbench/src/listing-schema.tsx": "0174fa38cb8765d5a18b47f50e7be66db4cde8aca5a8d0e7d086a19957599325",
-    "workbench/src/listing-submission.tsx": "e9328ce8bd56a37824137255730e5f6326c591c51d4bf29c2f738e7666eefde2",
+    "workbench/src/listing-submission.tsx": "0f248e18dbda9f499b880f7ac1fbb99c9211df3fc9f954c1338ce1f4e4f8bdf3",
     "workbench/src/live-page.tsx": "a8c3f3b37131ce6ddede3dbfe98abd20160254e3601defe6feb1b3578f9211b5",
     "workbench/src/m1-cockpit-panel.tsx": "db5facf7772a606e7384937798cbb932fbd007db9ed1ccb4b32968efe4055a16",
     "workbench/src/model-catalog.ts": "0848aa05850ef0a932a051967548da757e4312772595435a86f7a3b91e22ec29",
@@ -291,7 +291,7 @@
     "workbench/tsconfig.json": "16df545399b464afd3b7bdb20f6b0762372d0df41769ba9ee4b7ddff9c4e0a83"
   },
   "outputs": {
-    "web/workbench.bundle.js": "4461e8f269745a7ab32eb217c7604ebe31ef765d7511580709354ac7c7c1ad53",
+    "web/workbench.bundle.js": "ec7aabc6a43f764195d710113c9f37e3d9465dd92abbf88676876bac0b037481",
     "web/workbench.bundle.css": "1b148472f4e44ca92c7c13ef209da7a5fcc4b4f46c009216e64c6f44f4e3e468"
   }
 }
